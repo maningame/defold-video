@@ -1,0 +1,105 @@
+- name: video
+  type: table
+  desc: One full screen video at a time. Frames go into a texture on HTML5, a native layer above the game on Android,
+        a stub on desktops with [video] stub. See SPEC.md
+  members:
+  - name: get_mode
+    type: function
+    desc: How video is shown on this platform
+    returns:
+    - name: mode
+      type: number
+      desc: video.MODE_TEXTURE, video.MODE_OVERLAY, video.MODE_STUB or video.MODE_NONE
+
+  - name: play
+    type: function
+    desc: Starts a session. Returns false when nothing plays here, a session is open, the url is empty, or the
+          texture mode got no texture
+    parameters:
+    - name: url
+      type: string
+    - name: options
+      type: table
+      optional: true
+      desc: "texture (number, HTML5: resource.get_texture_info(path).handle), strict (boolean, honest view),
+            start_timeout (number, seconds, default 15, 0 off), muted (boolean), duration (number, the stub, default 4)"
+    - name: callback
+      type: function
+      desc: Called in the context of the calling script from a later engine update
+      parameters:
+      - name: self
+        type: object
+      - name: event
+        type: number
+        desc: video.EVENT_STARTED, video.EVENT_ENDED or video.EVENT_ERROR
+      - name: data
+        type: table
+        desc: "STARTED: width, height, duration. ENDED: duration. ERROR: error (video.ERROR_*), code"
+    returns:
+    - name: is_started
+      type: boolean
+
+  - name: close
+    type: function
+    desc: Ends the session; no events after it. Removes the overlay
+
+  - name: get_state
+    type: function
+    desc: The open session, nil without one
+    returns:
+    - name: state
+      type: table
+      desc: mode, time, duration, width, height, is_started, is_ended, is_muted
+
+  - name: prefetch
+    type: function
+    desc: Videos the game wants on the device, in order of importance. Items without size are skipped
+    parameters:
+    - name: items
+      type: table
+      desc: "{{url = string, size = bytes}, ...}"
+    - name: options
+      type: table
+      optional: true
+      desc: "budget (bytes, default 32 MiB), unmetered_only (boolean, Android, default true)"
+
+  - name: is_cached
+    type: function
+    desc: The prefetched file of this url is on the device (Android)
+    parameters:
+    - name: url
+      type: string
+    returns:
+    - name: is_cached
+      type: boolean
+
+  - name: MODE_NONE
+    type: number
+  - name: MODE_TEXTURE
+    type: number
+  - name: MODE_OVERLAY
+    type: number
+  - name: MODE_STUB
+    type: number
+  - name: EVENT_STARTED
+    type: number
+  - name: EVENT_ENDED
+    type: number
+  - name: EVENT_ERROR
+    type: number
+  - name: ERROR_TIMEOUT
+    type: string
+  - name: ERROR_NETWORK
+    type: string
+  - name: ERROR_DECODE
+    type: string
+  - name: ERROR_SOURCE
+    type: string
+  - name: ERROR_CORS
+    type: string
+  - name: ERROR_AUTOPLAY
+    type: string
+  - name: ERROR_TEXTURE
+    type: string
+  - name: ERROR_PLAYER
+    type: string

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.maningame.video">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- prefetch with unmetered_only asks whether the network is metered -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+</manifest>

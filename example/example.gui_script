@@ -1,0 +1,276 @@
+-- One screen with every call of the extension. The frame of the video is a gui node over a texture that the game
+-- creates; on Android the video plays in a native layer above the game instead, in the stub nothing is shown.
+--
+-- Web: the page query may change the url (?video=...), turn on the honest view (?strict=1), shorten the start
+-- timeout (?timeout=2) and start on load (?autoplay=1). The end-to-end test uses them.
+
+local TEXTURE_PATH = "/example/video.texturec"
+local ATLAS_PATH = "/example/video.texturesetc"
+local TEXTURE_KEY = "video"
+local ANIMATION = "frame"
+local TEXTURE_SIZE = 4
+
+local FRAME_CENTER = vmath.vector3(480, 360, 0)
+local FRAME_MAX = vmath.vector3(800, 420, 0)
+
+-- Android plays a file; the prefetch button downloads this url
+local SAMPLE_RESOURCE = "/res/web/media/sample.mp4"
+local REMOTE_URL = "https://raw.githubusercontent.com/maningame/defold-video/master/res/web/media/sample.mp4"
+local REMOTE_SIZE = 209192
+
+local EVENT_NAMES = {
+  [video.EVENT_STARTED] = "started",
+  [video.EVENT_ENDED] = "ended",
+  [video.EVENT_ERROR] = "error",
+}
+
+local MODE_NAMES = {
+  [video.MODE_NONE] = "none",
+  [video.MODE_TEXTURE] = "texture",
+  [video.MODE_OVERLAY] = "overlay",
+  [video.MODE_STUB] = "stub",
+}
+
+local function log(self, text)
+  print("video_example: " .. text)
+  gui.set_text(self.status, text)
+end
+
+local function page_option(name)
+  if not html5 then
+    return nil
+  end
+
+  local value = html5.run("new URLSearchParams(location.search).get('" .. name .. "') || ''")
+
+  return value ~= "" and value or nil
+end
+
+local function create_texture(self)
+  local data = buffer.create(TEXTURE_SIZE * TEXTURE_SIZE, {
+    { name = hash("rgba"), type = buffer.VALUE_TYPE_UINT8, count = 4 },
+  })
+
+  local texture = resource.create_texture(TEXTURE_PATH, {
+    type = graphics.TEXTURE_TYPE_2D,
+    width = TEXTURE_SIZE,
+    height = TEXTURE_SIZE,
+    format = graphics.TEXTURE_FORMAT_RGBA,
+  }, data)
+
+  -- The atlas covers the whole texture: WebGL reallocates it to the size of the video, the UVs stay 0..1
+  local atlas = resource.create_atlas(ATLAS_PATH, {
+    texture = TEXTURE_PATH,
+    animations = {
+      { id = ANIMATION, width = TEXTURE_SIZE, height = TEXTURE_SIZE, frame_start = 1, frame_end = 2 },
+    },
+    geometries = {
+      {
+        id = ANIMATION,
+        width = TEXTURE_SIZE,
+        height = TEXTURE_SIZE,
+        pivot_x = 0.5,
+        pivot_y = 0.5,
+        vertices = { 0, 0, 0, TEXTURE_SIZE, TEXTURE_SIZE, TEXTURE_SIZE, TEXTURE_SIZE, 0 },
+        uvs = { 0, 0, 0, TEXTURE_SIZE, TEXTURE_SIZE, TEXTURE_SIZE, TEXTURE_SIZE, 0 },
+        indices = { 0, 1, 2, 0, 2, 3 },
+      },
+    },
+  })
+
+  gui.set(msg.url(), "textures", atlas, { key = TEXTURE_KEY })
+  gui.set_texture(self.frame, TEXTURE_KEY)
+  gui.play_flipbook(self.frame, ANIMATION)
+
+  self.texture = resource.get_texture_info(texture).handle
+end
+
+local function fit_frame(self, width, height)
+  if width <= 0 or height <= 0 then
+    return
+  end
+
+  local scale = math.min(FRAME_MAX.x / width, FRAME_MAX.y / height)
+
+  gui.set_size(self.frame, vmath.vector3(width * scale, height * scale, 0))
+end
+
+-- Android plays a local copy of the sample: the example works offline
+local function sample_url()
+  local mode = video.get_mode()
+
+  if mode == video.MODE_TEXTURE then
+    return "media/sample.mp4"
+  end
+
+  if mode ~= video.MODE_OVERLAY then
+    return "sample.mp4"
+  end
+
+  local path = sys.get_save_file("defold-video-example", "sample.mp4")
+  local file = io.open(path, "rb")
+
+  if file then
+    file:close()
+
+    return path
+  end
+
+  local data = sys.load_resource(SAMPLE_RESOURCE)
+  file = io.open(path, "wb")
+  file:write(data)
+  file:close()
+
+  return path
+end
+
+local function on_video(self, event, data)
+  if event == video.EVENT_STARTED then
+    log(self, string.format("started %dx%d %.1f", data.width, data.height, data.duration))
+    fit_frame(self, data.width, data.height)
+    gui.set_enabled(self.frame, video.get_mode() == video.MODE_TEXTURE)
+
+    return
+  end
+
+  if event == video.EVENT_ENDED then
+    log(self, string.format("ended %.1f", data.duration))
+
+    return
+  end
+
+  log(self, string.format("error %s %d", data.error, data.code))
+end
+
+local function play(self, url, options)
+  options = options or {}
+  options.texture = self.texture
+  options.start_timeout = tonumber(page_option("timeout") or "") or options.start_timeout
+  options.duration = 3
+
+  if not video.play(url, options, on_video) then
+    log(self, "play refused")
+
+    return
+  end
+
+  log(self, "play " .. url .. (options.strict and " strict" or ""))
+end
+
+local BUTTONS = {
+  {
+    id = "play",
+    text = "Play",
+    action = function(self)
+      play(self, page_option("video") or sample_url(), { strict = page_option("strict") == "1" })
+    end,
+  },
+  {
+    id = "strict",
+    text = "Strict",
+    action = function(self)
+      play(self, page_option("video") or sample_url(), { strict = true })
+    end,
+  },
+  {
+    id = "close",
+    text = "Close",
+    action = function(self)
+      video.close()
+      gui.set_enabled(self.frame, false)
+      log(self, "closed")
+    end,
+  },
+  {
+    id = "prefetch",
+    text = "Prefetch",
+    action = function(self)
+      local url = page_option("prefetch") or REMOTE_URL
+
+      video.prefetch({ { url = url, size = REMOTE_SIZE } }, { unmetered_only = false })
+      log(self, "prefetch " .. url .. " cached=" .. tostring(video.is_cached(url)))
+    end,
+  },
+  {
+    id = "bad",
+    text = "Bad url",
+    action = function(self)
+      play(self, "media/missing.mp4")
+    end,
+  },
+}
+
+local function create_button(self, index, button)
+  local x = 120 + (index - 1) * 180
+  local box = gui.new_box_node(vmath.vector3(x, 60, 0), vmath.vector3(160, 56, 0))
+
+  gui.set_color(box, vmath.vector4(1, 0.82, 0, 1))
+
+  local label = gui.new_text_node(vmath.vector3(0, 0, 0), button.text)
+
+  gui.set_font(label, "main")
+  gui.set_color(label, vmath.vector4(0.07, 0.07, 0.08, 1))
+  gui.set_parent(label, box)
+
+  self.buttons[index] = { node = box, action = button.action }
+end
+
+function init(self)
+  msg.post(".", "acquire_input_focus")
+
+  self.buttons = {}
+
+  local background = gui.new_box_node(FRAME_CENTER, FRAME_MAX)
+  gui.set_color(background, vmath.vector4(0.12, 0.13, 0.15, 1))
+
+  self.frame = gui.new_box_node(FRAME_CENTER, FRAME_MAX)
+  gui.set_enabled(self.frame, false)
+
+  self.status = gui.new_text_node(vmath.vector3(480, 610, 0), "")
+  gui.set_font(self.status, "main")
+
+  for index, button in ipairs(BUTTONS) do
+    create_button(self, index, button)
+  end
+
+  log(self, "mode " .. MODE_NAMES[video.get_mode()])
+
+  create_texture(self)
+
+  local autoplay = page_option("autoplay") == "1" or sys.get_config_int("example.autoplay", 0) == 1
+
+  if autoplay then
+    BUTTONS[1].action(self)
+  end
+end
+
+function update(self)
+  local state = video.get_state()
+
+  if not state or state.is_muted == self.is_muted then
+    return
+  end
+
+  self.is_muted = state.is_muted
+  print("video_example: muted " .. tostring(state.is_muted))
+end
+
+function on_input(self, action_id, action)
+  if action_id ~= hash("touch") or not action.pressed then
+    return false
+  end
+
+  for _, button in ipairs(self.buttons) do
+    if gui.pick_node(button.node, action.x, action.y) then
+      button.action(self)
+
+      return true
+    end
+  end
+
+  return false
+end
+
+function final(self)
+  video.close()
+end

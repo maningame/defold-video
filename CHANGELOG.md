@@ -1,0 +1,15 @@
+# Changelog
+
+## 1.0.0 — 2026-12-09
+
+First release.
+
+- `video.get_mode`, `play`, `close`, `get_state`, `prefetch`, `is_cached`; modes, events and errors as constants.
+- Native core on every platform: one session at a time, events never in the frame of `play`, the start timeout,
+  the honest view (`strict`), the prefetch budget, sessions of deleted scripts closed silently.
+- HTML5: frames into a texture of the game; the `<video>` is not in the page; sound after the first tap when the
+  browser refuses it; pause in a hidden tab; the playback rate locked to 1; prefetch into the browser cache.
+- Android: a native black layer above the game with `MediaPlayer`; a failed playback is an error, never an end; the
+  video continues after the background; prefetch into the cache folder, only on Wi-Fi by default.
+- Windows, macOS, Linux: a stub for the editor with `[video] stub`.
+- Defold 1.14.1 and newer.

@@ -1,0 +1,34 @@
+[project]
+title = defold-video
+version = 1.0.0
+bundle_resources = /res
+custom_resources = /res/web/media/sample.mp4
+
+[bootstrap]
+main_collection = /example/example.collectionc
+
+[input]
+game_binding = /input/game.input_bindingc
+
+[display]
+width = 960
+height = 640
+high_dpi = 0
+
+[script]
+shared_state = 1
+
+[library]
+include_dirs = video
+
+[android]
+package = com.maningame.video.example
+
+[ios]
+bundle_identifier = com.maningame.video.example
+
+[html5]
+scale_mode = fit
+
+[video]
+stub = 1

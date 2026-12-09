@@ -1,0 +1,11 @@
+{
+  "name": "defold-video-tests",
+  "private": true,
+  "description": "Tests of defold-video: web end-to-end in headless Chromium",
+  "scripts": {
+    "test": "test/e2e.sh"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.57.0"
+  }
+}

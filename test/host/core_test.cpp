@@ -1,0 +1,601 @@
+// Host tests of the core (SPEC.md): sessions, events, the start timeout, the honest view, the prefetch plan and the
+// stub, with a fake backend and a fake clock.
+#include <math.h>
+#include <stdio.h>
+#include <string>
+#include <vector>
+
+#include "../../video/src/core.h"
+
+using namespace video;
+
+static int g_Total = 0;
+static int g_Failed = 0;
+
+#define CHECK(cond)                                                                                                    \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        ++g_Total;                                                                                                     \
+        if (!(cond))                                                                                                   \
+        {                                                                                                              \
+            ++g_Failed;                                                                                                \
+            printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);                                                     \
+        }                                                                                                              \
+    } while (0)
+
+static bool Near(double a, double b)
+{
+    return fabs(a - b) < 1e-9;
+}
+
+class FakeBackend : public Backend
+{
+public:
+    Mode mode;
+    bool accept;
+    bool can_seek;
+    bool is_open;
+    int opened;
+    int closed;
+    std::string url;
+    Options options;
+    Playback status;
+    std::vector<double> seeks;
+    std::vector<std::string> prefetched;
+    bool unmetered_only;
+    std::vector<std::string> cached;
+
+    FakeBackend(Mode mode) : mode(mode), accept(true), can_seek(true), is_open(false), opened(0), closed(0),
+                             unmetered_only(false) {}
+
+    Mode GetMode() { return mode; }
+
+    bool Open(const std::string& u, const Options& o)
+    {
+        if (!accept)
+            return false;
+
+        url = u;
+        options = o;
+        is_open = true;
+        status = Playback();
+        ++opened;
+        return true;
+    }
+
+    void Close()
+    {
+        is_open = false;
+        ++closed;
+    }
+
+    void Poll(double now, Playback* out)
+    {
+        (void)now;
+        *out = status;
+    }
+
+    bool CanSeek() { return can_seek; }
+
+    void Seek(double time)
+    {
+        seeks.push_back(time);
+        status.time = time;
+        status.is_ended = false;
+    }
+
+    void Prefetch(const std::vector<std::string>& urls, bool u)
+    {
+        prefetched = urls;
+        unmetered_only = u;
+    }
+
+    bool IsCached(const std::string& u)
+    {
+        for (size_t i = 0; i < cached.size(); ++i)
+        {
+            if (cached[i] == u)
+                return true;
+        }
+
+        return false;
+    }
+};
+
+static Options TextureOptions()
+{
+    Options options;
+    options.texture = 42;
+    options.has_texture = true;
+    return options;
+}
+
+static std::vector<Event> Step(Core& core, double now)
+{
+    std::vector<Event> events;
+    core.Update(now, &events);
+    return events;
+}
+
+static void TestErrorNames()
+{
+    CHECK(std::string(ErrorName(ERROR_NONE)) == "");
+    CHECK(std::string(ErrorName(ERROR_TIMEOUT)) == "timeout");
+    CHECK(std::string(ErrorName(ERROR_NETWORK)) == "network");
+    CHECK(std::string(ErrorName(ERROR_DECODE)) == "decode");
+    CHECK(std::string(ErrorName(ERROR_SOURCE)) == "source");
+    CHECK(std::string(ErrorName(ERROR_CORS)) == "cors");
+    CHECK(std::string(ErrorName(ERROR_AUTOPLAY)) == "autoplay");
+    CHECK(std::string(ErrorName(ERROR_TEXTURE)) == "texture");
+    CHECK(std::string(ErrorName(ERROR_PLAYER)) == "player");
+    CHECK(std::string(ErrorName(ERROR_COUNT)) == "player");
+}
+
+static void TestPlayRules()
+{
+    Core none;
+    CHECK(none.GetMode() == MODE_NONE);
+    CHECK(none.Play("a.mp4", Options(), 0) == 0);
+    CHECK(!none.IsActive());
+    CHECK(!none.IsCached("a.mp4"));
+
+    FakeBackend web(MODE_TEXTURE);
+    Core core;
+    core.SetBackend(&web);
+    CHECK(core.GetMode() == MODE_TEXTURE);
+
+    // The texture mode needs a texture, every mode needs a url
+    CHECK(core.Play("a.mp4", Options(), 0) == 0);
+    CHECK(core.Play("", TextureOptions(), 0) == 0);
+    CHECK(web.opened == 0);
+
+    uint32_t first = core.Play("a.mp4", TextureOptions(), 0);
+    CHECK(first != 0);
+    CHECK(core.IsActive());
+    CHECK(core.GetSession() == first);
+    CHECK(web.url == "a.mp4");
+    CHECK(web.options.texture == 42);
+
+    // One session at a time
+    CHECK(core.Play("b.mp4", TextureOptions(), 0) == 0);
+    CHECK(web.opened == 1);
+
+    core.Close();
+    CHECK(!core.IsActive());
+    CHECK(core.GetSession() == 0);
+    CHECK(web.closed == 1);
+    core.Close();
+    CHECK(web.closed == 1);
+
+    uint32_t second = core.Play("b.mp4", TextureOptions(), 0);
+    CHECK(second != 0 && second != first);
+    core.Close();
+
+    // The backend may refuse
+    web.accept = false;
+    CHECK(core.Play("c.mp4", TextureOptions(), 0) == 0);
+    CHECK(!core.IsActive());
+
+    // The overlay needs no texture
+    FakeBackend android(MODE_OVERLAY);
+    Core overlay;
+    overlay.SetBackend(&android);
+    CHECK(overlay.Play("a.mp4", Options(), 0) != 0);
+    overlay.SetBackend(0);
+    CHECK(android.closed == 1);
+    CHECK(overlay.GetMode() == MODE_NONE);
+}
+
+static void TestEvents()
+{
+    FakeBackend web(MODE_TEXTURE);
+    Core core;
+    core.SetBackend(&web);
+    uint32_t session = core.Play("a.mp4", TextureOptions(), 10);
+
+    // Nothing in the frame of play, even when the backend already has a frame
+    web.status.has_frame = true;
+    web.status.width = 640;
+    web.status.height = 360;
+    web.status.duration = 15;
+    CHECK(Step(core, 10).empty());
+
+    std::vector<Event> events = Step(core, 10.016);
+    CHECK(events.size() == 1);
+    CHECK(events[0].type == EVENT_STARTED);
+    CHECK(events[0].session == session);
+    CHECK(events[0].width == 640 && events[0].height == 360);
+    CHECK(Near(events[0].duration, 15));
+
+    web.status.time = 5;
+    CHECK(Step(core, 10.032).empty());
+
+    State state;
+    CHECK(core.GetState(&state));
+    CHECK(state.mode == MODE_TEXTURE);
+    CHECK(Near(state.time, 5));
+    CHECK(state.is_started && !state.is_ended);
+
+    web.status.time = 15;
+    web.status.is_ended = true;
+    events = Step(core, 10.048);
+    CHECK(events.size() == 1 && events[0].type == EVENT_ENDED);
+    CHECK(Near(events[0].duration, 15));
+
+    // The session stays after the end, once
+    CHECK(core.IsActive());
+    CHECK(Step(core, 10.064).empty());
+    CHECK(core.GetState(&state) && state.is_ended);
+
+    // A failure after the end does not take the view back
+    web.status.error = ERROR_PLAYER;
+    CHECK(Step(core, 10.08).empty());
+    CHECK(core.IsActive());
+
+    core.Close();
+    CHECK(!core.GetState(&state));
+}
+
+static void TestErrors()
+{
+    FakeBackend web(MODE_TEXTURE);
+    Core core;
+    core.SetBackend(&web);
+
+    core.Play("a.mp4", TextureOptions(), 0);
+    Step(core, 0);
+    web.status.error = ERROR_CORS;
+    web.status.code = 0;
+    std::vector<Event> events = Step(core, 0.1);
+    CHECK(events.size() == 1 && events[0].type == EVENT_ERROR && events[0].error == ERROR_CORS);
+    CHECK(!core.IsActive());
+    CHECK(web.closed == 1);
+
+    // An error after the start
+    core.Play("a.mp4", TextureOptions(), 1);
+    Step(core, 1);
+    web.status.has_frame = true;
+    CHECK(Step(core, 1.1).size() == 1);
+    web.status.error = ERROR_NETWORK;
+    web.status.code = 2;
+    events = Step(core, 1.2);
+    CHECK(events.size() == 1 && events[0].error == ERROR_NETWORK && events[0].code == 2);
+    CHECK(!core.IsActive());
+
+    // An error and a frame in the same poll: the error wins
+    core.Play("a.mp4", TextureOptions(), 2);
+    Step(core, 2);
+    web.status.has_frame = true;
+    web.status.error = ERROR_DECODE;
+    events = Step(core, 2.1);
+    CHECK(events.size() == 1 && events[0].type == EVENT_ERROR && events[0].error == ERROR_DECODE);
+}
+
+static void TestTimeout()
+{
+    FakeBackend android(MODE_OVERLAY);
+    Core core;
+    core.SetBackend(&android);
+
+    Options options;
+    options.start_timeout = 2;
+    core.Play("a.mp4", options, 0);
+    Step(core, 0);
+
+    double now = 0;
+    bool fired = false;
+
+    for (int i = 0; i < 20 && !fired; ++i)
+    {
+        now += 0.1;
+        std::vector<Event> events = Step(core, now);
+        fired = !events.empty();
+
+        if (fired)
+            CHECK(events[0].type == EVENT_ERROR && events[0].error == ERROR_TIMEOUT);
+    }
+
+    CHECK(fired);
+    CHECK(now > 1.9 && now < 2.05);
+    CHECK(!core.IsActive());
+    CHECK(android.closed == 1);
+
+    // A paused app does not count: one long frame is at most half a second
+    core.Play("a.mp4", options, 100);
+    Step(core, 100);
+    CHECK(Step(core, 160).empty());
+    CHECK(Step(core, 161).empty());
+    CHECK(Step(core, 161.5).empty());
+    CHECK(Step(core, 162).size() == 1);
+
+    // 0 turns it off
+    options.start_timeout = 0;
+    core.Play("a.mp4", options, 200);
+    Step(core, 200);
+
+    for (int i = 1; i <= 200; ++i)
+        CHECK(Step(core, 200 + i * 0.5).empty());
+
+    CHECK(core.IsActive());
+    android.status.has_frame = true;
+    CHECK(Step(core, 400).size() == 1);
+    core.Close();
+
+    // The first frame in time cancels it
+    options.start_timeout = 1;
+    core.Play("a.mp4", options, 500);
+    Step(core, 500);
+    Step(core, 500.5);
+    android.status.has_frame = true;
+    std::vector<Event> events = Step(core, 500.9);
+    CHECK(events.size() == 1 && events[0].type == EVENT_STARTED);
+    android.status.has_frame = true;
+    CHECK(Step(core, 505).empty());
+    CHECK(core.IsActive());
+}
+
+static void TestWatch()
+{
+    Watch watch;
+    double seek_to = -1;
+    WatchStart(&watch, 0);
+
+    // Plays along with real time
+    CHECK(WatchStep(&watch, 0.5, 0.5, 10, false, &seek_to) == WATCH_NONE);
+    CHECK(Near(watch.clock, 0.5));
+
+    // Ahead by up to a second is the uneven step of the browser
+    CHECK(WatchStep(&watch, 1.0, 2.0, 10, false, &seek_to) == WATCH_NONE);
+    CHECK(Near(watch.clock, 1.0));
+
+    // Further is a seek: back to the clock
+    CHECK(WatchStep(&watch, 1.1, 5, 10, false, &seek_to) == WATCH_SEEK);
+    CHECK(Near(seek_to, 1.0));
+    CHECK(Near(watch.clock, 1.0));
+
+    // A stuck video does not move the clock ahead of it
+    WatchStart(&watch, 0);
+    for (int i = 1; i <= 10; ++i)
+        CHECK(WatchStep(&watch, i * 0.1, 0, 10, false, &seek_to) == WATCH_NONE);
+    CHECK(Near(watch.clock, 0));
+
+    // A long frame (hidden tab) counts as half a second
+    WatchStart(&watch, 0);
+    CHECK(WatchStep(&watch, 30, 0.4, 10, false, &seek_to) == WATCH_NONE);
+    CHECK(Near(watch.clock, 0.4));
+    CHECK(WatchStep(&watch, 60, 3, 10, false, &seek_to) == WATCH_SEEK);
+    CHECK(Near(seek_to, 0.4));
+
+    // A clock going back does not count either
+    WatchStart(&watch, 10);
+    CHECK(WatchStep(&watch, 9, 0.5, 10, false, &seek_to) == WATCH_NONE);
+    CHECK(Near(watch.clock, 0));
+
+    // The end counts only when the clock is close to it
+    WatchStart(&watch, 0);
+    watch.clock = 8.5;
+    watch.last = 0;
+    CHECK(WatchStep(&watch, 0.1, 9.0, 10, true, &seek_to) == WATCH_SEEK);
+    CHECK(Near(seek_to, 8.6));
+    watch.clock = 9.2;
+    watch.last = 0;
+    CHECK(WatchStep(&watch, 0.1, 10.0, 10, true, &seek_to) == WATCH_ENDED);
+
+    // Unknown duration: the end is the end
+    WatchStart(&watch, 0);
+    CHECK(WatchStep(&watch, 0.1, 0.1, 0, true, &seek_to) == WATCH_ENDED);
+}
+
+// A whole strict session: the console seeks to the end, the core sends the video back and the end waits for the clock
+static void TestStrictSession()
+{
+    FakeBackend web(MODE_TEXTURE);
+    Core core;
+    core.SetBackend(&web);
+
+    Options options = TextureOptions();
+    options.strict = true;
+    core.Play("a.mp4", options, 0);
+    Step(core, 0);
+
+    web.status.has_frame = true;
+    web.status.duration = 10;
+    double now = 0;
+    double time = 0;
+    bool started = false;
+    bool ended = false;
+    double ended_at = 0;
+    bool cheated = false;
+
+    for (int frame = 1; frame <= 1000 && !ended; ++frame)
+    {
+        now += 0.05;
+        time += 0.05;
+
+        // At 3 s the player jumps to the end
+        if (!cheated && now >= 3)
+        {
+            cheated = true;
+            time = 10;
+        }
+
+        web.status.time = time > 10 ? 10 : time;
+        web.status.is_ended = time >= 10;
+        size_t seeks = web.seeks.size();
+        std::vector<Event> events = Step(core, now);
+
+        if (web.seeks.size() > seeks)
+            time = web.seeks.back();
+
+        for (size_t i = 0; i < events.size(); ++i)
+        {
+            if (events[i].type == EVENT_STARTED)
+                started = true;
+
+            if (events[i].type == EVENT_ENDED)
+            {
+                ended = true;
+                ended_at = now;
+            }
+        }
+    }
+
+    CHECK(started);
+    CHECK(cheated);
+    CHECK(!web.seeks.empty());
+    CHECK(web.seeks[0] > 2.8 && web.seeks[0] < 3.1);
+    CHECK(ended);
+    CHECK(ended_at >= 9 - 1e-9);
+
+    // Strict on a backend that cannot seek: the plain end
+    FakeBackend android(MODE_OVERLAY);
+    android.can_seek = false;
+    Core overlay;
+    overlay.SetBackend(&android);
+    Options strict;
+    strict.strict = true;
+    overlay.Play("a.mp4", strict, 0);
+    Step(overlay, 0);
+    android.status.has_frame = true;
+    android.status.time = 10;
+    android.status.duration = 10;
+    android.status.is_ended = true;
+    std::vector<Event> events = Step(overlay, 0.1);
+    CHECK(events.size() == 2 && events[0].type == EVENT_STARTED && events[1].type == EVENT_ENDED);
+    CHECK(android.seeks.empty());
+
+    // Without strict the console wins: the end comes at once
+    FakeBackend plain(MODE_TEXTURE);
+    Core loose;
+    loose.SetBackend(&plain);
+    loose.Play("a.mp4", TextureOptions(), 0);
+    Step(loose, 0);
+    plain.status.has_frame = true;
+    plain.status.time = 10;
+    plain.status.duration = 10;
+    plain.status.is_ended = true;
+    events = Step(loose, 0.1);
+    CHECK(events.size() == 2 && events[1].type == EVENT_ENDED);
+    CHECK(plain.seeks.empty());
+}
+
+static void TestPrefetchPlan()
+{
+    std::vector<PrefetchItem> items;
+    PrefetchItem item;
+
+    item.url = "a";
+    item.size = 10;
+    items.push_back(item);
+    item.url = "b";
+    item.size = 0;          // no size: skipped
+    items.push_back(item);
+    item.url = "c";
+    item.size = 25;         // does not fit after a
+    items.push_back(item);
+    item.url = "d";
+    item.size = 20;         // fits in what is left
+    items.push_back(item);
+    item.url = "a";
+    item.size = 1;          // already taken
+    items.push_back(item);
+    item.url = "";
+    item.size = 1;
+    items.push_back(item);
+    item.url = "e";
+    item.size = 1;          // budget is spent: 10 + 20 = 30
+    items.push_back(item);
+
+    std::vector<std::string> urls = PlanPrefetch(items, 30);
+    CHECK(urls.size() == 2);
+    CHECK(urls.size() == 2 && urls[0] == "a" && urls[1] == "d");
+
+    CHECK(PlanPrefetch(items, 0).empty());
+    CHECK(PlanPrefetch(std::vector<PrefetchItem>(), 100).empty());
+
+    urls = PlanPrefetch(items, 1000);
+    CHECK(urls.size() == 4);
+
+    FakeBackend android(MODE_OVERLAY);
+    android.cached.push_back("a");
+    Core core;
+    core.SetBackend(&android);
+    core.Prefetch(items, 30, true);
+    CHECK(android.prefetched.size() == 2);
+    CHECK(android.unmetered_only);
+    CHECK(core.IsCached("a"));
+    CHECK(!core.IsCached("d"));
+    CHECK(!core.IsCached(""));
+
+    // An empty list still reaches the backend: it deletes what is not wanted
+    core.Prefetch(std::vector<PrefetchItem>(), 30, false);
+    CHECK(android.prefetched.empty());
+    CHECK(!android.unmetered_only);
+}
+
+static void TestStub()
+{
+    StubBackend stub;
+    Core core;
+    core.SetBackend(&stub);
+    CHECK(core.GetMode() == MODE_STUB);
+    CHECK(!core.IsCached("a.mp4"));
+
+    Options options;
+    options.duration = 2;
+    options.muted = true;
+    CHECK(core.Play("a.mp4", options, 0) != 0);
+    CHECK(Step(core, 0).empty());
+
+    std::vector<Event> events = Step(core, 0.016);
+    CHECK(events.size() == 1 && events[0].type == EVENT_STARTED);
+    CHECK(events[0].width == 0 && Near(events[0].duration, 2));
+
+    State state;
+    double now = 0.016;
+    bool ended = false;
+
+    while (!ended && now < 10)
+    {
+        now += 0.1;
+        events = Step(core, now);
+        ended = !events.empty() && events[0].type == EVENT_ENDED;
+    }
+
+    CHECK(ended);
+    CHECK(now > 2.0 && now < 2.25);
+    CHECK(core.GetState(&state) && state.is_ended && state.is_muted && Near(state.time, 2));
+    core.Close();
+
+    // A paused app stops the stub too
+    options.duration = 1;
+    core.Play("a.mp4", options, 0);
+    Step(core, 0);
+    CHECK(Step(core, 0.1).size() == 1);
+    CHECK(Step(core, 100).empty());
+    CHECK(Step(core, 200).size() == 1);
+    core.Close();
+
+    // Zero duration ends right after the start
+    options.duration = 0;
+    core.Play("a.mp4", options, 0);
+    Step(core, 0);
+    events = Step(core, 0.1);
+    CHECK(events.size() == 2 && events[0].type == EVENT_STARTED && events[1].type == EVENT_ENDED);
+}
+
+int main()
+{
+    TestErrorNames();
+    TestPlayRules();
+    TestEvents();
+    TestErrors();
+    TestTimeout();
+    TestWatch();
+    TestStrictSession();
+    TestPrefetchPlan();
+    TestStub();
+
+    printf("%d checks, %d failed\n", g_Total, g_Failed);
+    return g_Failed ? 1 : 0;
+}

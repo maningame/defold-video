@@ -1,0 +1,5 @@
+font: "/example/fonts/DejaVuSans.ttf"
+material: "/builtins/fonts/font.material"
+size: 26
+antialias: 1
+characters: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюяЁёҚқҒғҮүҰұӘәӨөҺһІі•…—«»№✓"
