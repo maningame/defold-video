@@ -42,6 +42,7 @@ is already open, the url is empty, or `MODE_TEXTURE` got no `texture`.
 | `texture` | number | — | `MODE_TEXTURE` only, required: `resource.get_texture_info(path).handle` of a texture the game keeps alive until `close` |
 | `strict` | boolean | false | honest view, see below |
 | `start_timeout` | number | 15 | seconds to the first frame; then `EVENT_ERROR` with `timeout`. 0 turns it off |
+| `stall_timeout` | number | 15 | seconds the time of a started video may stand still; then `EVENT_ERROR` with `stall`. 0 turns it off |
 | `muted` | boolean | false | start without sound |
 | `duration` | number | 4 | `MODE_STUB` only: how long the stub plays |
 
@@ -72,6 +73,7 @@ Errors:
 | `autoplay` | the browser refused to start the video even without sound |
 | `texture` | the frame could not be copied into the texture |
 | `player` | any other failure of the platform player |
+| `stall` | the video started, then its time stood still for `stall_timeout`: the network went away in the middle and the player reports nothing |
 
 `code` is the platform code when there is one (`MediaError.code` in browsers; on Android `extra` of the
 `MediaPlayer` error, or `what` when `extra` is 0), else 0. Android cannot tell a 404 from a broken network: an
@@ -89,6 +91,13 @@ unreachable url is `network` there.
 | `width`, `height` | size of the video, 0 until known |
 | `is_started`, `is_ended` | `EVENT_STARTED` / `EVENT_ENDED` was sent |
 | `is_muted` | the video plays without sound (`muted`, or the browser refused sound until a tap) |
+
+### Stall timeout
+
+A started video whose time does not move counts the stall like the start timeout counts the wait: by engine frames, at
+most 0.5 s per frame, so a hidden tab or a paused app does not count. Any change of the time starts the count again,
+also a seek back of the honest view. A video held ahead of the clock on every frame does not play at all and ends
+with `stall`. After `EVENT_ENDED` the video stands on its last frame, and nothing is counted.
 
 ### Honest view
 

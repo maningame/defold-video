@@ -37,7 +37,7 @@ The device picks the mode, not the game.
 Add to `game.project` → **Project → Dependencies**, then **Project → Fetch Libraries**:
 
 ```ini
-https://github.com/maningame/defold-video/archive/refs/tags/1.0.0.zip
+https://github.com/maningame/defold-video/archive/refs/tags/1.1.0.zip
 ```
 
 ## Quick start
@@ -100,7 +100,8 @@ Android the game cannot draw over the video, so a countdown goes into the video 
 | `video.prefetch(items, options)` | videos wanted on the device: `{{url = …, size = bytes}, …}`; `budget` (32 MiB), `unmetered_only` (true) |
 | `video.is_cached(url)` | the prefetched file is on the device (Android) |
 
-Options of `play`: `texture`, `strict` (honest view), `start_timeout` (15 s, 0 off), `muted`, `duration` (the stub).
+Options of `play`: `texture`, `strict` (honest view), `start_timeout` (15 s, 0 off), `stall_timeout` (15 s, 0 off),
+`muted`, `duration` (the stub).
 
 `callback(self, event, data)` runs in the script that called `play`:
 
@@ -108,7 +109,7 @@ Options of `play`: `texture`, `strict` (honest view), `start_timeout` (15 s, 0 o
 |---|---|---|
 | `EVENT_STARTED` | the first frame is on screen | `width`, `height`, `duration` |
 | `EVENT_ENDED` | watched to the end; the last frame stays until `close` | `duration` |
-| `EVENT_ERROR` | cannot be shown; the session is already closed | `error`: `ERROR_TIMEOUT`, `ERROR_NETWORK`, `ERROR_DECODE`, `ERROR_SOURCE`, `ERROR_CORS`, `ERROR_AUTOPLAY`, `ERROR_TEXTURE`, `ERROR_PLAYER`; `code` |
+| `EVENT_ERROR` | cannot be shown; the session is already closed | `error`: `ERROR_TIMEOUT`, `ERROR_NETWORK`, `ERROR_DECODE`, `ERROR_SOURCE`, `ERROR_CORS`, `ERROR_AUTOPLAY`, `ERROR_TEXTURE`, `ERROR_PLAYER`, `ERROR_STALL`; `code` |
 
 Editor hints: `video/api/video.script_api`. The whole contract: [SPEC.md](SPEC.md).
 
@@ -116,6 +117,8 @@ Editor hints: `video/api/video.script_api`. The whole contract: [SPEC.md](SPEC.m
 
 - **Honest view** (`strict = true`): the session keeps its own clock, at most half a second per frame. A seek or a
   faster playback rate from the browser console sends the video back, and `EVENT_ENDED` waits for the clock.
+- **Stall**: a started video whose time stands still for `stall_timeout` (the network went away in the middle, the
+  player says nothing) ends with `ERROR_STALL`. A hidden tab and a paused app do not count.
 - **Sound in browsers**: the video starts with sound; when the browser refuses, it plays muted and the first tap
   turns the sound on. A hidden tab pauses the video.
 - **The `<video>` is not in the page**: browser extensions and the media panel do not see it.

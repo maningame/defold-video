@@ -37,7 +37,7 @@
 В `game.project` → **Project → Dependencies**, потом **Project → Fetch Libraries**:
 
 ```ini
-https://github.com/maningame/defold-video/archive/refs/tags/1.0.0.zip
+https://github.com/maningame/defold-video/archive/refs/tags/1.1.0.zip
 ```
 
 ## Быстрый старт
@@ -99,8 +99,8 @@ self.texture = resource.get_texture_info(texture).handle
 | `video.prefetch(items, options)` | какие ролики нужны на устройстве: `{{url = …, size = байты}, …}`; `budget` (32 МиБ), `unmetered_only` (true) |
 | `video.is_cached(url)` | скачанный файл этой ссылки лежит на устройстве (Android) |
 
-Опции `play`: `texture`, `strict` (честный просмотр), `start_timeout` (15 с, 0 — выключен), `muted`, `duration`
-(заглушка).
+Опции `play`: `texture`, `strict` (честный просмотр), `start_timeout` (15 с, 0 — выключен), `stall_timeout` (15 с,
+0 — выключен), `muted`, `duration` (заглушка).
 
 `callback(self, event, data)` вызывается в скрипте, который позвал `play`:
 
@@ -108,7 +108,7 @@ self.texture = resource.get_texture_info(texture).handle
 |---|---|---|
 | `EVENT_STARTED` | первый кадр на экране | `width`, `height`, `duration` |
 | `EVENT_ENDED` | досмотрен до конца; последний кадр остаётся до `close` | `duration` |
-| `EVENT_ERROR` | показать нельзя; показ уже закрыт | `error`: `ERROR_TIMEOUT`, `ERROR_NETWORK`, `ERROR_DECODE`, `ERROR_SOURCE`, `ERROR_CORS`, `ERROR_AUTOPLAY`, `ERROR_TEXTURE`, `ERROR_PLAYER`; `code` |
+| `EVENT_ERROR` | показать нельзя; показ уже закрыт | `error`: `ERROR_TIMEOUT`, `ERROR_NETWORK`, `ERROR_DECODE`, `ERROR_SOURCE`, `ERROR_CORS`, `ERROR_AUTOPLAY`, `ERROR_TEXTURE`, `ERROR_PLAYER`, `ERROR_STALL`; `code` |
 
 Подсказки редактора: `video/api/video.script_api`. Весь контракт: [SPEC.md](SPEC.md).
 
@@ -116,6 +116,8 @@ self.texture = resource.get_texture_info(texture).handle
 
 - **Честный просмотр** (`strict = true`): у показа свои часы, не больше полсекунды за кадр. Перемотку и ускорение из
   консоли браузера показ откатывает, а `EVENT_ENDED` ждёт часы.
+- **Ролик встал**: если время начавшегося ролика `stall_timeout` секунд стоит на месте (сеть пропала посреди ролика,
+  а плеер молчит), показ кончается ошибкой `ERROR_STALL`. Свёрнутая вкладка и приложение в фоне не считаются.
 - **Звук в браузерах**: ролик стартует со звуком; если браузер не пускает, ролик идёт без звука, и первый тап его
   включает. Свёрнутая вкладка ставит ролик на паузу.
 - **`<video>` нет на странице**: расширения браузера и его панель медиа ролик не видят.

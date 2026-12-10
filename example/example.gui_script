@@ -2,7 +2,7 @@
 -- creates; on Android the video plays in a native layer above the game instead, in the stub nothing is shown.
 --
 -- Web: the page query may change the url (?video=...), turn on the honest view (?strict=1), shorten the start
--- timeout (?timeout=2) and start on load (?autoplay=1). The end-to-end test uses them.
+-- timeout (?timeout=2) and the stall timeout (?stall=2), and start on load (?autoplay=1). The end-to-end test uses them.
 
 local TEXTURE_PATH = "/example/video.texturec"
 local ATLAS_PATH = "/example/video.texturesetc"
@@ -146,6 +146,7 @@ local function play(self, url, options)
   options = options or {}
   options.texture = self.texture
   options.start_timeout = tonumber(page_option("timeout") or "") or options.start_timeout
+  options.stall_timeout = tonumber(page_option("stall") or "") or options.stall_timeout
   options.duration = 3
 
   if not video.play(url, options, on_video) then

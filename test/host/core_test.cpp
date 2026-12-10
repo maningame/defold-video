@@ -1,5 +1,5 @@
-// Host tests of the core (SPEC.md): sessions, events, the start timeout, the honest view, the prefetch plan and the
-// stub, with a fake backend and a fake clock.
+// Host tests of the core (SPEC.md): sessions, events, the start and stall timeouts, the honest view, the prefetch plan
+// and the stub, with a fake backend and a fake clock.
 #include <math.h>
 #include <stdio.h>
 #include <string>
@@ -128,6 +128,7 @@ static void TestErrorNames()
     CHECK(std::string(ErrorName(ERROR_AUTOPLAY)) == "autoplay");
     CHECK(std::string(ErrorName(ERROR_TEXTURE)) == "texture");
     CHECK(std::string(ErrorName(ERROR_PLAYER)) == "player");
+    CHECK(std::string(ErrorName(ERROR_STALL)) == "stall");
     CHECK(std::string(ErrorName(ERROR_COUNT)) == "player");
 }
 
@@ -332,6 +333,153 @@ static void TestTimeout()
     android.status.has_frame = true;
     CHECK(Step(core, 505).empty());
     CHECK(core.IsActive());
+}
+
+// A started video whose time stands still: an error after stall_timeout seconds of engine frames
+static void TestStall()
+{
+    FakeBackend android(MODE_OVERLAY);
+    Core core;
+    core.SetBackend(&android);
+
+    Options options;
+    options.stall_timeout = 2;
+    core.Play("a.mp4", options, 0);
+    Step(core, 0);
+    android.status.has_frame = true;
+    CHECK(Step(core, 0.1).size() == 1);
+
+    // A playing video is never a stall
+    double now = 0.1;
+
+    for (int i = 0; i < 100; ++i)
+    {
+        now += 0.1;
+        android.status.time += 0.1;
+        CHECK(Step(core, now).empty());
+    }
+
+    // It stands still: the error comes after two seconds of frames
+    bool fired = false;
+    double stood = now;
+
+    for (int i = 0; i < 40 && !fired; ++i)
+    {
+        now += 0.1;
+        std::vector<Event> events = Step(core, now);
+        fired = !events.empty();
+
+        if (fired)
+            CHECK(events.size() == 1 && events[0].type == EVENT_ERROR && events[0].error == ERROR_STALL);
+    }
+
+    CHECK(fired);
+    CHECK(now - stood > 1.95 && now - stood < 2.15);
+    CHECK(!core.IsActive());
+    CHECK(android.closed == 1);
+
+    // A paused app does not count: one long frame is at most half a second, and a move starts the count again
+    android.status = Playback();
+    core.Play("a.mp4", options, 100);
+    Step(core, 100);
+    android.status.has_frame = true;
+    android.status.time = 3;
+    CHECK(Step(core, 100.1).size() == 1);
+    CHECK(Step(core, 160).empty());
+    CHECK(Step(core, 161).empty());
+    CHECK(Step(core, 161.5).empty());
+    android.status.time = 3.5;
+    CHECK(Step(core, 162).empty());
+    CHECK(Step(core, 162.5).empty());
+    CHECK(Step(core, 163).empty());
+    CHECK(Step(core, 163.5).empty());
+    std::vector<Event> events = Step(core, 164);
+    CHECK(events.size() == 1 && events[0].error == ERROR_STALL);
+
+    // Before the first frame only the start timeout counts
+    android.status = Playback();
+    options.start_timeout = 0;
+    core.Play("a.mp4", options, 200);
+    Step(core, 200);
+
+    for (int i = 1; i <= 40; ++i)
+        CHECK(Step(core, 200 + i * 0.5).empty());
+
+    CHECK(core.IsActive());
+    core.Close();
+
+    // 0 turns it off
+    android.status = Playback();
+    options.start_timeout = 15;
+    options.stall_timeout = 0;
+    core.Play("a.mp4", options, 300);
+    Step(core, 300);
+    android.status.has_frame = true;
+    CHECK(Step(core, 300.1).size() == 1);
+
+    for (int i = 1; i <= 100; ++i)
+        CHECK(Step(core, 300.1 + i * 0.5).empty());
+
+    CHECK(core.IsActive());
+    core.Close();
+
+    // After the end the video stands on its last frame and waits for close
+    android.status = Playback();
+    options.stall_timeout = 1;
+    core.Play("a.mp4", options, 400);
+    Step(core, 400);
+    android.status.has_frame = true;
+    android.status.time = 5;
+    android.status.is_ended = true;
+    events = Step(core, 400.1);
+    CHECK(events.size() == 2 && events[0].type == EVENT_STARTED && events[1].type == EVENT_ENDED);
+
+    for (int i = 1; i <= 20; ++i)
+        CHECK(Step(core, 400.1 + i * 0.5).empty());
+
+    CHECK(core.IsActive());
+    core.Close();
+
+    // The honest view sends a video ahead of its clock back: that is a move, not a stall
+    FakeBackend web(MODE_TEXTURE);
+    core.SetBackend(&web);
+    options = TextureOptions();
+    options.strict = true;
+    options.stall_timeout = 1;
+    core.Play("a.mp4", options, 500);
+    Step(core, 500);
+    web.status.has_frame = true;
+    web.status.duration = 60;
+    CHECK(Step(core, 500.1).size() == 1);
+
+    now = 500.1;
+    web.status.time = 30;
+    now += 0.1;
+    CHECK(Step(core, now).empty());
+    CHECK(web.seeks.size() == 1);
+
+    for (int i = 0; i < 30; ++i)
+    {
+        now += 0.1;
+        web.status.time += 0.1;
+        CHECK(Step(core, now).empty());
+    }
+
+    CHECK(web.seeks.size() == 1);
+    CHECK(core.IsActive());
+
+    // A video held ahead of the clock on every frame does not play at all: it stalls
+    fired = false;
+
+    for (int i = 0; i < 20 && !fired; ++i)
+    {
+        now += 0.1;
+        web.status.time = 50;
+        fired = !Step(core, now).empty();
+    }
+
+    CHECK(fired);
+    CHECK(!core.IsActive());
 }
 
 static void TestWatch()
@@ -591,6 +739,7 @@ int main()
     TestEvents();
     TestErrors();
     TestTimeout();
+    TestStall();
     TestWatch();
     TestStrictSession();
     TestPrefetchPlan();

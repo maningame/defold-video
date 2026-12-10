@@ -1,4 +1,5 @@
-// Core of the extension (SPEC.md): one session at a time, the start timeout, the honest view and the prefetch plan.
+// Core of the extension (SPEC.md): one session at a time, the start and stall timeouts, the honest view and the
+// prefetch plan.
 // No Lua and no engine here: the host tests build it alone, the platform comes in through Backend.
 #pragma once
 
@@ -35,6 +36,7 @@ enum Error
     ERROR_AUTOPLAY,
     ERROR_TEXTURE,
     ERROR_PLAYER,
+    ERROR_STALL,
     ERROR_COUNT,
 };
 
@@ -47,10 +49,15 @@ struct Options
     bool has_texture;
     bool strict;
     double start_timeout;
+    double stall_timeout;
     bool muted;
     double duration;    // the stub only
 
-    Options() : texture(0), has_texture(false), strict(false), start_timeout(15), muted(false), duration(4) {}
+    Options()
+        : texture(0), has_texture(false), strict(false), start_timeout(15), stall_timeout(15), muted(false),
+          duration(4)
+    {
+    }
 };
 
 // What the backend knows about the open video, asked every frame
@@ -199,6 +206,8 @@ private:
     bool m_Ended;
     double m_Last;
     double m_Waited;
+    double m_Played;    // time of the video when it last moved
+    double m_Stalled;   // how long it stands still since then
     Options m_Options;
     Playback m_Status;
     Watch m_Watch;

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0 — 2026-12-10
+
+- `stall_timeout` option of `play` (15 s by default, 0 off) and `ERROR_STALL`: a started video whose time stands
+  still that long ends with an error. The network going away in the middle of a video left the player silent, and the
+  game waited for an end that never came. Counted like the start timeout: a hidden tab or a paused app does not count.
+
 ## 1.0.0 — 2026-12-09
 
 First release.

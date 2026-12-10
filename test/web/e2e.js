@@ -3,7 +3,8 @@
 //
 //   BUNDLE=<bundle dir> [CHROME=<chrome-headless-shell>] node test/web/e2e.js
 //
-// Three origins: the page (also a 404 and a url that never answers), a video server with CORS and one without it.
+// Three origins: the page (also a 404, a url that never answers and a video that stops coming in the middle), a video
+// server with CORS and one without it.
 // The browser runs with the autoplay policy of a real one: sound only after a gesture.
 
 const fs = require('fs')
@@ -69,12 +70,31 @@ function sendFile(req, res, file, headers) {
   fs.createReadStream(file).pipe(res)
 }
 
+// The first part of the video, then silence: the connection stays open, and nothing more comes
+function sendStart(req, res) {
+  const data = fs.readFileSync(SAMPLE)
+  const cut = Math.floor(data.length * 0.4)
+  const range = /bytes=(\d*)-/.exec(req.headers.range || '')
+  const start = range && range[1] ? parseInt(range[1], 10) : 0
+
+  if (start >= cut) return
+
+  res.writeHead(206, {
+    'Content-Type': 'video/mp4',
+    'Content-Length': data.length - start,
+    'Content-Range': `bytes ${start}-${data.length - 1}/${data.length}`,
+    'Accept-Ranges': 'bytes',
+  })
+  res.write(data.subarray(start, cut))
+}
+
 function servePage(root) {
   return http
     .createServer((req, res) => {
       const url = decodeURIComponent(req.url.split('?')[0])
 
       if (url === '/hang.mp4') return // never answers
+      if (url === '/stall.mp4') return sendStart(req, res)
 
       const file = path.join(root, url.replace(/^\/$/, '/index.html'))
       if (!file.startsWith(root) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
@@ -293,6 +313,20 @@ async function failures(browser) {
   await context.close()
 }
 
+async function stall(browser) {
+  console.log('== the video stops coming in the middle')
+  const { context, game } = await open(browser, `?video=http://127.0.0.1:${PAGE_PORT}/stall.mp4&stall=2`)
+  await game.press('play')
+  const started = await game.next('the start of the video plays', /^started 640x360/)
+  const error = await game.next('a video standing still for 2 s is a stall', /^error stall 0$/, 15000)
+  if (started && error) {
+    const seconds = (error.at - started.at) / 1000
+    check('the stall comes after the part that played', seconds > 2.5, `${seconds} s`)
+  }
+  check('the session is closed by the stall', (await game.element()).src === null)
+  await context.close()
+}
+
 async function autoplay(browser) {
   console.log('== start without a gesture: muted until the first tap')
   const { context, game } = await open(browser, '?autoplay=1')
@@ -402,6 +436,7 @@ async function main() {
     await plainPlay(browser)
     await crossOrigin(browser)
     await failures(browser)
+    await stall(browser)
     await autoplay(browser)
     await strict(browser)
     await closing(browser)

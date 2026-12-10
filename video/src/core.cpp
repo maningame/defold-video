@@ -14,6 +14,7 @@ static const char* ERROR_NAMES[ERROR_COUNT] = {
     "autoplay",
     "texture",
     "player",
+    "stall",
 };
 
 const char* ErrorName(Error error)
@@ -171,7 +172,7 @@ bool StubBackend::IsCached(const std::string& url)
 
 Core::Core()
     : m_Backend(0), m_NextSession(0), m_Session(0), m_Active(false), m_Fresh(false), m_Started(false), m_Ended(false),
-      m_Last(0), m_Waited(0)
+      m_Last(0), m_Waited(0), m_Played(0), m_Stalled(0)
 {
     m_Watch.clock = 0;
     m_Watch.last = 0;
@@ -211,6 +212,8 @@ uint32_t Core::Play(const std::string& url, const Options& options, double now)
     m_Ended = false;
     m_Last = now;
     m_Waited = 0;
+    m_Played = 0;
+    m_Stalled = 0;
     m_Options = options;
     m_Status = Playback();
     m_Status.is_muted = options.muted;
@@ -303,11 +306,32 @@ void Core::Update(double now, std::vector<Event>* events)
         }
 
         m_Started = true;
+        m_Played = status.time;
+        m_Stalled = 0;
         Push(events, EVENT_STARTED, ERROR_NONE, 0);
     }
 
     if (m_Ended)
         return;
+
+    // The video stands still after its first frame: the network went away and the player reports nothing. A seek
+    // back of the honest view is a move too
+    if (status.time != m_Played)
+    {
+        m_Played = status.time;
+        m_Stalled = 0;
+    }
+    else if (!status.is_ended)
+    {
+        m_Stalled += step;
+
+        if (m_Options.stall_timeout > 0 && m_Stalled >= m_Options.stall_timeout)
+        {
+            Push(events, EVENT_ERROR, ERROR_STALL, 0);
+            Finish();
+            return;
+        }
+    }
 
     if (m_Options.strict && m_Backend->CanSeek())
     {

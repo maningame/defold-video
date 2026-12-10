@@ -241,6 +241,7 @@ static void ReadOptions(lua_State* L, int index, Options* options)
     options->strict = GetBooleanField(L, index, "strict", options->strict);
     options->muted = GetBooleanField(L, index, "muted", options->muted);
     options->start_timeout = GetNumberField(L, index, "start_timeout", options->start_timeout);
+    options->stall_timeout = GetNumberField(L, index, "stall_timeout", options->stall_timeout);
     options->duration = GetNumberField(L, index, "duration", options->duration);
 }
 

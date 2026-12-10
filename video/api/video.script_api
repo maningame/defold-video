@@ -22,7 +22,8 @@
       type: table
       optional: true
       desc: "texture (number, HTML5: resource.get_texture_info(path).handle), strict (boolean, honest view),
-            start_timeout (number, seconds, default 15, 0 off), muted (boolean), duration (number, the stub, default 4)"
+            start_timeout (number, seconds, default 15, 0 off), stall_timeout (number, seconds the time of a started
+            video may stand still, default 15, 0 off), muted (boolean), duration (number, the stub, default 4)"
     - name: callback
       type: function
       desc: Called in the context of the calling script from a later engine update
@@ -102,4 +103,6 @@
   - name: ERROR_TEXTURE
     type: string
   - name: ERROR_PLAYER
+    type: string
+  - name: ERROR_STALL
     type: string
