@@ -51,14 +51,14 @@ static Error ToError(int code)
 {
     switch (code)
     {
-    case WEB_NONE: return ERROR_NONE;
-    case WEB_NETWORK: return ERROR_NETWORK;
-    case WEB_DECODE: return ERROR_DECODE;
-    case WEB_SOURCE: return ERROR_SOURCE;
-    case WEB_CORS: return ERROR_CORS;
-    case WEB_AUTOPLAY: return ERROR_AUTOPLAY;
-    case WEB_TEXTURE: return ERROR_TEXTURE;
-    default: return ERROR_PLAYER;
+    case WEB_NONE: return VIDEO_ERROR_NONE;
+    case WEB_NETWORK: return VIDEO_ERROR_NETWORK;
+    case WEB_DECODE: return VIDEO_ERROR_DECODE;
+    case WEB_SOURCE: return VIDEO_ERROR_SOURCE;
+    case WEB_CORS: return VIDEO_ERROR_CORS;
+    case WEB_AUTOPLAY: return VIDEO_ERROR_AUTOPLAY;
+    case WEB_TEXTURE: return VIDEO_ERROR_TEXTURE;
+    default: return VIDEO_ERROR_PLAYER;
     }
 }
 
@@ -114,7 +114,7 @@ public:
 
         if (!GetGLName(m_Options.texture, &gl_name))
         {
-            out->error = ERROR_TEXTURE;
+            out->error = VIDEO_ERROR_TEXTURE;
             return;
         }
 

@@ -409,7 +409,7 @@ static void LuaInit(lua_State* L)
 
 #undef SET_CONSTANT
 
-    for (int error = ERROR_TIMEOUT; error < ERROR_COUNT; ++error)
+    for (int error = VIDEO_ERROR_TIMEOUT; error < VIDEO_ERROR_COUNT; ++error)
     {
         const char* name = ErrorName((Error)error);
         std::string key = "ERROR_";

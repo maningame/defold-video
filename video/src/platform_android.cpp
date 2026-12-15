@@ -28,11 +28,11 @@ static Error ToError(int kind)
 {
     switch (kind)
     {
-    case ANDROID_NONE: return ERROR_NONE;
-    case ANDROID_NETWORK: return ERROR_NETWORK;
-    case ANDROID_DECODE: return ERROR_DECODE;
-    case ANDROID_SOURCE: return ERROR_SOURCE;
-    default: return ERROR_PLAYER;
+    case ANDROID_NONE: return VIDEO_ERROR_NONE;
+    case ANDROID_NETWORK: return VIDEO_ERROR_NETWORK;
+    case ANDROID_DECODE: return VIDEO_ERROR_DECODE;
+    case ANDROID_SOURCE: return VIDEO_ERROR_SOURCE;
+    default: return VIDEO_ERROR_PLAYER;
     }
 }
 

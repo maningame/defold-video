@@ -25,22 +25,24 @@ enum EventType
     EVENT_ERROR = 3,
 };
 
+// The VIDEO_ prefix is not decoration: on Windows dmsdk/sdk.h pulls in windows.h, whose winerror.h defines
+// ERROR_TIMEOUT as a macro, and a plain ERROR_TIMEOUT here did not compile
 enum Error
 {
-    ERROR_NONE = 0,
-    ERROR_TIMEOUT,
-    ERROR_NETWORK,
-    ERROR_DECODE,
-    ERROR_SOURCE,
-    ERROR_CORS,
-    ERROR_AUTOPLAY,
-    ERROR_TEXTURE,
-    ERROR_PLAYER,
-    ERROR_STALL,
-    ERROR_COUNT,
+    VIDEO_ERROR_NONE = 0,
+    VIDEO_ERROR_TIMEOUT,
+    VIDEO_ERROR_NETWORK,
+    VIDEO_ERROR_DECODE,
+    VIDEO_ERROR_SOURCE,
+    VIDEO_ERROR_CORS,
+    VIDEO_ERROR_AUTOPLAY,
+    VIDEO_ERROR_TEXTURE,
+    VIDEO_ERROR_PLAYER,
+    VIDEO_ERROR_STALL,
+    VIDEO_ERROR_COUNT,
 };
 
-// Name of the error for Lua, "" for ERROR_NONE
+// Name of the error for Lua, "" for VIDEO_ERROR_NONE
 const char* ErrorName(Error error);
 
 struct Options
@@ -74,7 +76,7 @@ struct Playback
     int code;
 
     Playback() : has_frame(false), is_ended(false), is_muted(false), time(0), duration(0), width(0), height(0),
-               error(ERROR_NONE), code(0) {}
+               error(VIDEO_ERROR_NONE), code(0) {}
 };
 
 struct Event

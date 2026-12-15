@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.1 — 2026-12-15
+
+- Windows: the extension compiles again, and the editor there builds the game. On Windows the engine headers pull in
+  `windows.h`, whose `ERROR_TIMEOUT` macro broke the error list of the core; the stub promised in 1.0.0 never built
+  there. Only C++ names changed: the Lua API and its constants are the same.
+- The e2e test builds the example for Windows too; bob 1.14.2 by default.
+
 ## 1.1.0 — 2026-12-10
 
 - `stall_timeout` option of `play` (15 s by default, 0 off) and `ERROR_STALL`: a started video whose time stands

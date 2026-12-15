@@ -4,7 +4,7 @@
 namespace video
 {
 
-static const char* ERROR_NAMES[ERROR_COUNT] = {
+static const char* ERROR_NAMES[VIDEO_ERROR_COUNT] = {
     "",
     "timeout",
     "network",
@@ -19,8 +19,8 @@ static const char* ERROR_NAMES[ERROR_COUNT] = {
 
 const char* ErrorName(Error error)
 {
-    if (error <= ERROR_NONE || error >= ERROR_COUNT)
-        return error == ERROR_NONE ? "" : "player";
+    if (error <= VIDEO_ERROR_NONE || error >= VIDEO_ERROR_COUNT)
+        return error == VIDEO_ERROR_NONE ? "" : "player";
 
     return ERROR_NAMES[error];
 }
@@ -283,7 +283,7 @@ void Core::Update(double now, std::vector<Event>* events)
 
     // After the end the view is already counted: a failure of the player then (back from the background) does not
     // take it back, the session waits for close
-    if (status.error != ERROR_NONE && !m_Ended)
+    if (status.error != VIDEO_ERROR_NONE && !m_Ended)
     {
         Push(events, EVENT_ERROR, status.error, status.code);
         Finish();
@@ -298,7 +298,7 @@ void Core::Update(double now, std::vector<Event>* events)
 
             if (m_Options.start_timeout > 0 && m_Waited >= m_Options.start_timeout)
             {
-                Push(events, EVENT_ERROR, ERROR_TIMEOUT, 0);
+                Push(events, EVENT_ERROR, VIDEO_ERROR_TIMEOUT, 0);
                 Finish();
             }
 
@@ -308,7 +308,7 @@ void Core::Update(double now, std::vector<Event>* events)
         m_Started = true;
         m_Played = status.time;
         m_Stalled = 0;
-        Push(events, EVENT_STARTED, ERROR_NONE, 0);
+        Push(events, EVENT_STARTED, VIDEO_ERROR_NONE, 0);
     }
 
     if (m_Ended)
@@ -327,7 +327,7 @@ void Core::Update(double now, std::vector<Event>* events)
 
         if (m_Options.stall_timeout > 0 && m_Stalled >= m_Options.stall_timeout)
         {
-            Push(events, EVENT_ERROR, ERROR_STALL, 0);
+            Push(events, EVENT_ERROR, VIDEO_ERROR_STALL, 0);
             Finish();
             return;
         }
@@ -353,7 +353,7 @@ void Core::Update(double now, std::vector<Event>* events)
     }
 
     m_Ended = true;
-    Push(events, EVENT_ENDED, ERROR_NONE, 0);
+    Push(events, EVENT_ENDED, VIDEO_ERROR_NONE, 0);
 }
 
 bool Core::GetState(State* out) const

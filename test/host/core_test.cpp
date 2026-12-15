@@ -119,17 +119,17 @@ static std::vector<Event> Step(Core& core, double now)
 
 static void TestErrorNames()
 {
-    CHECK(std::string(ErrorName(ERROR_NONE)) == "");
-    CHECK(std::string(ErrorName(ERROR_TIMEOUT)) == "timeout");
-    CHECK(std::string(ErrorName(ERROR_NETWORK)) == "network");
-    CHECK(std::string(ErrorName(ERROR_DECODE)) == "decode");
-    CHECK(std::string(ErrorName(ERROR_SOURCE)) == "source");
-    CHECK(std::string(ErrorName(ERROR_CORS)) == "cors");
-    CHECK(std::string(ErrorName(ERROR_AUTOPLAY)) == "autoplay");
-    CHECK(std::string(ErrorName(ERROR_TEXTURE)) == "texture");
-    CHECK(std::string(ErrorName(ERROR_PLAYER)) == "player");
-    CHECK(std::string(ErrorName(ERROR_STALL)) == "stall");
-    CHECK(std::string(ErrorName(ERROR_COUNT)) == "player");
+    CHECK(std::string(ErrorName(VIDEO_ERROR_NONE)) == "");
+    CHECK(std::string(ErrorName(VIDEO_ERROR_TIMEOUT)) == "timeout");
+    CHECK(std::string(ErrorName(VIDEO_ERROR_NETWORK)) == "network");
+    CHECK(std::string(ErrorName(VIDEO_ERROR_DECODE)) == "decode");
+    CHECK(std::string(ErrorName(VIDEO_ERROR_SOURCE)) == "source");
+    CHECK(std::string(ErrorName(VIDEO_ERROR_CORS)) == "cors");
+    CHECK(std::string(ErrorName(VIDEO_ERROR_AUTOPLAY)) == "autoplay");
+    CHECK(std::string(ErrorName(VIDEO_ERROR_TEXTURE)) == "texture");
+    CHECK(std::string(ErrorName(VIDEO_ERROR_PLAYER)) == "player");
+    CHECK(std::string(ErrorName(VIDEO_ERROR_STALL)) == "stall");
+    CHECK(std::string(ErrorName(VIDEO_ERROR_COUNT)) == "player");
 }
 
 static void TestPlayRules()
@@ -229,7 +229,7 @@ static void TestEvents()
     CHECK(core.GetState(&state) && state.is_ended);
 
     // A failure after the end does not take the view back
-    web.status.error = ERROR_PLAYER;
+    web.status.error = VIDEO_ERROR_PLAYER;
     CHECK(Step(core, 10.08).empty());
     CHECK(core.IsActive());
 
@@ -245,10 +245,10 @@ static void TestErrors()
 
     core.Play("a.mp4", TextureOptions(), 0);
     Step(core, 0);
-    web.status.error = ERROR_CORS;
+    web.status.error = VIDEO_ERROR_CORS;
     web.status.code = 0;
     std::vector<Event> events = Step(core, 0.1);
-    CHECK(events.size() == 1 && events[0].type == EVENT_ERROR && events[0].error == ERROR_CORS);
+    CHECK(events.size() == 1 && events[0].type == EVENT_ERROR && events[0].error == VIDEO_ERROR_CORS);
     CHECK(!core.IsActive());
     CHECK(web.closed == 1);
 
@@ -257,19 +257,19 @@ static void TestErrors()
     Step(core, 1);
     web.status.has_frame = true;
     CHECK(Step(core, 1.1).size() == 1);
-    web.status.error = ERROR_NETWORK;
+    web.status.error = VIDEO_ERROR_NETWORK;
     web.status.code = 2;
     events = Step(core, 1.2);
-    CHECK(events.size() == 1 && events[0].error == ERROR_NETWORK && events[0].code == 2);
+    CHECK(events.size() == 1 && events[0].error == VIDEO_ERROR_NETWORK && events[0].code == 2);
     CHECK(!core.IsActive());
 
     // An error and a frame in the same poll: the error wins
     core.Play("a.mp4", TextureOptions(), 2);
     Step(core, 2);
     web.status.has_frame = true;
-    web.status.error = ERROR_DECODE;
+    web.status.error = VIDEO_ERROR_DECODE;
     events = Step(core, 2.1);
-    CHECK(events.size() == 1 && events[0].type == EVENT_ERROR && events[0].error == ERROR_DECODE);
+    CHECK(events.size() == 1 && events[0].type == EVENT_ERROR && events[0].error == VIDEO_ERROR_DECODE);
 }
 
 static void TestTimeout()
@@ -293,7 +293,7 @@ static void TestTimeout()
         fired = !events.empty();
 
         if (fired)
-            CHECK(events[0].type == EVENT_ERROR && events[0].error == ERROR_TIMEOUT);
+            CHECK(events[0].type == EVENT_ERROR && events[0].error == VIDEO_ERROR_TIMEOUT);
     }
 
     CHECK(fired);
@@ -370,7 +370,7 @@ static void TestStall()
         fired = !events.empty();
 
         if (fired)
-            CHECK(events.size() == 1 && events[0].type == EVENT_ERROR && events[0].error == ERROR_STALL);
+            CHECK(events.size() == 1 && events[0].type == EVENT_ERROR && events[0].error == VIDEO_ERROR_STALL);
     }
 
     CHECK(fired);
@@ -394,7 +394,7 @@ static void TestStall()
     CHECK(Step(core, 163).empty());
     CHECK(Step(core, 163.5).empty());
     std::vector<Event> events = Step(core, 164);
-    CHECK(events.size() == 1 && events[0].error == ERROR_STALL);
+    CHECK(events.size() == 1 && events[0].error == VIDEO_ERROR_STALL);
 
     // Before the first frame only the start timeout counts
     android.status = Playback();

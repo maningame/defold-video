@@ -37,7 +37,7 @@
 В `game.project` → **Project → Dependencies**, потом **Project → Fetch Libraries**:
 
 ```ini
-https://github.com/maningame/defold-video/archive/refs/tags/1.1.0.zip
+https://github.com/maningame/defold-video/archive/refs/tags/1.1.1.zip
 ```
 
 ## Быстрый старт
@@ -126,14 +126,15 @@ self.texture = resource.get_texture_info(texture).handle
   приходит как досмотренный. После возврата из фона ролик продолжается с того же места. 404 там приходит как `network`.
 - **Прогрев**: HTML5 грузит в кэш браузера (не в режиме экономии и не на 2G); Android держит файлы в папке кэша,
   по умолчанию качает только по Wi-Fi и удаляет те, которых больше нет в списке.
-- `resource.create_atlas` в Defold 1.14.1 пишет в лог `ERROR:RESOURCE: Empty resource path`; атлас при этом работает.
+- `resource.create_atlas` в Defold 1.14.1 и 1.14.2 пишет в лог `ERROR:RESOURCE: Empty resource path`; атлас при
+  этом работает.
 
 ## Тесты
 
 `test/host.sh` — ядро на ПК, ещё и под ASan и UBSan. `test/e2e.sh` — то же плюс пример, собранный сборщиком: веб в
 headless Chromium с настоящими роликами с трёх адресов (CORS, без CORS, 404, зависший сервер, старт без жеста,
-перемотка честного ролика из консоли), Linux под Xvfb с заглушкой и сборка Android. Нужны java, node, `npm install`,
-ffmpeg и Xvfb. Слой Android проверяется на устройстве руками: пример играет вшитый образец.
+перемотка честного ролика из консоли), Linux под Xvfb с заглушкой, сборки Windows и Android. Нужны java, node,
+`npm install`, ffmpeg и Xvfb. Слой Android проверяется на устройстве руками: пример играет вшитый образец.
 
 ## Лицензия
 

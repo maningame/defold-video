@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # Everything that runs without a device: host tests of the core, the example built by the Defold build server for the
-# web (headless Chromium: real videos from another origin) and for Linux (Xvfb: the stub), and an Android build.
+# web (headless Chromium: real videos from another origin) and for Linux (Xvfb: the stub), a Windows build (the stub
+# compiles for the editor there) and an Android build.
 #
 #   test/e2e.sh
 #
 # Needs java, node, `npm install` here (playwright-core), a chrome-headless-shell in ~/.cache/ms-playwright, ffmpeg
-# and Xvfb. BOB is bob.jar 1.14.1. Builds go to WORK; the build/ folder of the copy is wiped before each build, a stale
-# one makes bob mix old and new engines.
+# and Xvfb. BOB is bob.jar 1.14.2 (1.14.1 works too). Builds go to WORK; the build/ folder of the copy is wiped before
+# each build, a stale one makes bob mix old and new engines.
 
 set -eo pipefail
 cd "$(dirname "$0")/.."
 
 WORK=${WORK:-/var/tmp/video-test}
-BOB=${BOB:-$HOME/.cache/defold-cli/bob/1.14.1/bob.jar}
+BOB=${BOB:-$HOME/.cache/defold-cli/bob/1.14.2/bob.jar}
 BUILD_SERVER=${BUILD_SERVER:-https://build.defold.com}
 mkdir -p "$WORK"
 
@@ -46,6 +47,11 @@ if ! ldconfig -p | grep -q 'libGLU.so.1 ' || ! ldconfig -p | grep -q 'libOpenGL.
 fi
 
 ENGINE=$(ls "$WORK"/linux/*/*.x86_64) LIBS=$LIBS test/desktop/stub.sh
+
+echo "== windows build"
+bundle x86_64-win32 "$WORK/windows"
+ls "$WORK"/windows/*/*.exe > /dev/null
+echo "  ok   the stub compiles for the editor on Windows"
 
 echo "== android build"
 bundle arm64-android "$WORK/android"

@@ -37,7 +37,7 @@ The device picks the mode, not the game.
 Add to `game.project` → **Project → Dependencies**, then **Project → Fetch Libraries**:
 
 ```ini
-https://github.com/maningame/defold-video/archive/refs/tags/1.1.0.zip
+https://github.com/maningame/defold-video/archive/refs/tags/1.1.1.zip
 ```
 
 ## Quick start
@@ -127,15 +127,16 @@ Editor hints: `video/api/video.script_api`. The whole contract: [SPEC.md](SPEC.m
   never reported as watched. Back from the background the video continues where it was. A 404 is `network` there.
 - **Prefetch**: HTML5 loads into the browser cache (not on Save-Data or 2G); Android keeps files in the cache folder,
   only on Wi-Fi by default, and deletes the ones no longer in the list.
-- `resource.create_atlas` makes Defold 1.14.1 log `ERROR:RESOURCE: Empty resource path`; the atlas works.
+- `resource.create_atlas` makes Defold 1.14.1 and 1.14.2 log `ERROR:RESOURCE: Empty resource path`; the atlas
+  works.
 
 ## Tests
 
 `test/host.sh`: the core on the host, also under ASan and UBSan. `test/e2e.sh`: the same plus the example built by the
 build server — the web in headless Chromium with real videos from three origins (CORS, no CORS, 404, a hung server,
-autoplay without a gesture, the console seeking a strict video), Linux under Xvfb with the stub, and an Android build.
-Needs java, node, `npm install`, ffmpeg and Xvfb. The Android layer is checked on a device by hand: the example plays
-a bundled sample.
+autoplay without a gesture, the console seeking a strict video), Linux under Xvfb with the stub, a Windows build and
+an Android build. Needs java, node, `npm install`, ffmpeg and Xvfb. The Android layer is checked on a device by hand:
+the example plays a bundled sample.
 
 ## License
 
