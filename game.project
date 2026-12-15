@@ -32,3 +32,4 @@ scale_mode = fit
 
 [video]
 stub = 1
+web_audio = 1

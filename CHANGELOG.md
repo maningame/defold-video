@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- HTML5: optional `[video] web_audio = 1` plays audio from a muted video through Web Audio to avoid system media controls.
+
 ## 1.1.1 — 2026-12-15
 
 - Windows: the extension compiles again, and the editor there builds the game. On Windows the engine headers pull in

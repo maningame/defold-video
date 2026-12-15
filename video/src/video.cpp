@@ -429,6 +429,7 @@ static void LuaInit(lua_State* L)
 static dmExtension::Result AppInitializeVideo(dmExtension::AppParams* params)
 {
     video::g_Settings.stub = dmConfigFile::GetInt(params->m_ConfigFile, "video.stub", 0) != 0;
+    video::g_Settings.web_audio = dmConfigFile::GetInt(params->m_ConfigFile, "video.web_audio", 0) != 0;
     video::g_Settings.cors_bypass = dmConfigFile::GetInt(params->m_ConfigFile, "video.cors_bypass", 0) != 0;
     return dmExtension::RESULT_OK;
 }

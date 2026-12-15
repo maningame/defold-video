@@ -121,7 +121,8 @@ Editor hints: `video/api/video.script_api`. The whole contract: [SPEC.md](SPEC.m
   player says nothing) ends with `ERROR_STALL`. A hidden tab and a paused app do not count.
 - **Sound in browsers**: the video starts with sound; when the browser refuses, it plays muted and the first tap
   turns the sound on. A hidden tab pauses the video.
-- **The `<video>` is not in the page**: browser extensions and the media panel do not see it.
+- **Browser media controls** can appear even for a detached video. Set `[video] web_audio = 1` to keep the element
+  muted and play its audio via `captureStream()` and Web Audio. Without either API the video plays silently.
 - **Android**: the layer is clear until the first frame, so your loading screen stays visible. It takes no touches,
   they go to the game: keep a modal screen under it. A failed playback is
   never reported as watched. Back from the background the video continues where it was. A 404 is `network` there.

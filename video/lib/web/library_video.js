@@ -1,6 +1,5 @@
 // Web backend (SPEC.md, "Web"): the video plays in a <video> that is never added to the page, WebGL copies its frames
-// into the texture of the game. Browser extensions and the media panel of the browser do not see it. One element for
-// the whole game: one video at a time.
+// into the texture of the game. One element for the whole game: one video at a time.
 const LibraryDefoldVideo = {
   $DefoldVideo__deps: ['$GL'],
   $DefoldVideo: {
@@ -23,6 +22,9 @@ const LibraryDefoldVideo = {
     url: '',
     cors_bypass: false,
     wants_sound: true,
+    web_audio: false,
+    audio_context: null,
+    audio_source: null,
     error: 0,
     code: 0,
     has_frame: false,
@@ -106,6 +108,7 @@ const LibraryDefoldVideo = {
       });
 
       video.addEventListener('pause', DefoldVideo.on_pause);
+      video.addEventListener('playing', DefoldVideo.connect_audio);
 
       if (video.requestVideoFrameCallback) {
         const on_frame = function () {
@@ -128,6 +131,50 @@ const LibraryDefoldVideo = {
       return video;
     },
 
+    connect_audio: function () {
+      const context = DefoldVideo.audio_context;
+      const video = DefoldVideo.video;
+
+      if (!context || DefoldVideo.audio_source || video.paused) {
+        return;
+      }
+
+      try {
+        const stream = video.captureStream();
+        stream.getVideoTracks().forEach(function (track) { track.stop(); });
+
+        if (stream.getAudioTracks().length) {
+          DefoldVideo.audio_source = context.createMediaStreamSource(stream);
+          DefoldVideo.audio_source.connect(context.destination);
+        }
+      } catch (error) {
+        DefoldVideo.close_audio();
+      }
+    },
+
+    close_audio: function () {
+      const source = DefoldVideo.audio_source;
+
+      if (source) {
+        source.disconnect();
+        source.mediaStream.getTracks().forEach(function (track) { track.stop(); });
+        DefoldVideo.audio_source = null;
+      }
+
+      if (DefoldVideo.audio_context) {
+        DefoldVideo.audio_context.close().catch(function () {});
+        DefoldVideo.audio_context = null;
+      }
+    },
+
+    is_muted: function () {
+      if (DefoldVideo.web_audio) {
+        return !DefoldVideo.audio_source || DefoldVideo.audio_context.state !== 'running';
+      }
+
+      return DefoldVideo.video.muted;
+    },
+
     // The browser allows sound after a gesture of the player, and the video starts later. Safari lets an element play
     // sound when it was loaded inside a gesture: the first tap in the game loads the empty element. A video that
     // started muted gets its sound with the next gesture
@@ -142,6 +189,16 @@ const LibraryDefoldVideo = {
         if (!DefoldVideo.is_unlocked) {
           DefoldVideo.is_unlocked = true;
           video.load();
+        }
+
+        return;
+      }
+
+      if (DefoldVideo.web_audio) {
+        const context = DefoldVideo.audio_context;
+
+        if (context && context.state !== 'running') {
+          context.resume().catch(function () {});
         }
 
         return;
@@ -256,7 +313,8 @@ const LibraryDefoldVideo = {
     },
   },
 
-  DefoldVideo_Init: function (cors_bypass) {
+  DefoldVideo_Init: function (cors_bypass, web_audio) {
+    DefoldVideo.web_audio = !!web_audio;
     DefoldVideo.cors_bypass = !!cors_bypass;
     DefoldVideo.element();
   },
@@ -273,7 +331,16 @@ const LibraryDefoldVideo = {
     DefoldVideo.url = url;
     DefoldVideo.wants_sound = !muted;
 
-    video.muted = !!muted;
+    video.muted = DefoldVideo.web_audio || !!muted;
+
+    if (DefoldVideo.web_audio && !muted && video.captureStream && window.AudioContext) {
+      try {
+        DefoldVideo.audio_context = new AudioContext();
+      } catch (error) {
+        DefoldVideo.audio_context = null;
+      }
+    }
+
     video.src = DefoldVideo.source_url(url);
     video.load();
 
@@ -301,6 +368,7 @@ const LibraryDefoldVideo = {
   DefoldVideo_Close: function () {
     const video = DefoldVideo.video;
 
+    DefoldVideo.close_audio();
     DefoldVideo.url = '';
     DefoldVideo.reset();
 
@@ -325,7 +393,7 @@ const LibraryDefoldVideo = {
       is_open ? video.videoWidth : 0,
       is_open ? video.videoHeight : 0,
       is_open && video.ended ? 1 : 0,
-      is_open && video.muted ? 1 : 0,
+      is_open && DefoldVideo.is_muted() ? 1 : 0,
       DefoldVideo.has_frame ? 1 : 0,
       DefoldVideo.error,
       DefoldVideo.code,

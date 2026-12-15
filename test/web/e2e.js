@@ -199,6 +199,17 @@ class Game {
     return this.page.screenshot({ clip: { x: p.x - 100, y: p.y - 50, width: 200, height: 100 } })
   }
 
+  async checkAudio(title) {
+    const audible = await this.page.waitForFunction(() => {
+      const meter = window.__meter
+      if (!meter || meter.context.state !== 'running') return false
+      const samples = new Float32Array(meter.fftSize)
+      meter.getFloatTimeDomainData(samples)
+      return samples.some(value => Math.abs(value) > 0.001)
+    }, null, { timeout: 1800 }).catch(() => null)
+    check(title, !!audible && (await this.element()).muted)
+  }
+
   element() {
     return this.page.evaluate(() => {
       const video = window.__videos && window.__videos[0]
@@ -219,7 +230,17 @@ async function open(browser, query = '') {
   const context = await browser.newContext({ viewport: DESIGN, deviceScaleFactor: 1 })
   // Catches the <video> of the extension: it never enters the page
   await context.addInitScript(() => {
+    const connect = AudioNode.prototype.connect
+    AudioNode.prototype.connect = function (...args) {
+      if (this instanceof MediaStreamAudioSourceNode && args[0] === this.context.destination) {
+        window.__meter = this.context.createAnalyser()
+        connect.call(this, window.__meter)
+        window.__stream = this.mediaStream
+      }
+      return connect.apply(this, args)
+    }
     window.__videos = []
+    if (location.search.includes('no_capture=1')) HTMLMediaElement.prototype.captureStream = undefined
     const create = Document.prototype.createElement
     Document.prototype.createElement = function (name, options) {
       const element = create.call(this, name, options)
@@ -231,6 +252,7 @@ async function open(browser, query = '') {
   const game = new Game(page)
   await page.goto(`http://127.0.0.1:${PAGE_PORT}/index.html${query}`)
   await game.next('engine started in texture mode', /^mode texture$/, 20000)
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   return { context, game }
 }
 
@@ -246,7 +268,7 @@ async function plainPlay(browser) {
   const started = await game.next('started with the size and duration of the video', /^started 640x360 4\.0$/)
 
   await sleep(300)
-  check('plays with sound after the click', !(await game.element()).muted)
+  await game.checkAudio('plays through Web Audio with the element muted')
   const first = await game.frame()
   await sleep(400)
   const second = await game.frame()
@@ -281,6 +303,7 @@ async function crossOrigin(browser) {
   let { context, game } = await open(browser, `?video=http://127.0.0.1:${CORS_PORT}/sample.mp4`)
   await game.press('play')
   await game.next('plays from an origin with CORS', /^started 640x360/)
+  await game.checkAudio('sound from an origin with CORS')
   check('the request carried an Origin', requests.some((r) => r.port === CORS_PORT && r.origin.startsWith('http://127.0.0.1')))
   await game.next('ends', /^ended/, 8000)
   await context.close()
@@ -335,8 +358,43 @@ async function autoplay(browser) {
   await game.next('starts on load', /^started 640x360/)
   await game.clickEmpty()
   await game.next('the first tap turns the sound on', /^muted false$/, 3000)
-  check('the element is not muted any more', !(await game.element()).muted)
+  await game.checkAudio('tap enables Web Audio and leaves the element muted')
   await game.press('close')
+  await context.close()
+}
+
+async function muted(browser) {
+  for (const query of ['?muted=1', '?no_capture=1']) {
+    const { context, game } = await open(browser, query)
+    await game.press('play')
+    await game.next('starts without sound ' + query, /^started/)
+    await game.clickEmpty()
+    check('taps keep the video silent ' + query, (await game.element()).muted &&
+      await game.page.evaluate(() => !window.__meter))
+    await context.close()
+  }
+}
+
+async function visibility(browser) {
+  const { context, game } = await open(browser)
+  await game.press('play')
+  await game.next('started before hiding the tab', /^started/)
+  await game.checkAudio('audible before hiding the tab')
+  await game.page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await sleep(300)
+  check('a hidden tab pauses the video and its sound', await game.page.evaluate(() => {
+    const samples = new Float32Array(window.__meter.fftSize)
+    window.__meter.getFloatTimeDomainData(samples)
+    return window.__videos[0].paused && samples.every(value => Math.abs(value) < 0.001)
+  }))
+  await game.page.evaluate(() => {
+    delete document.hidden
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await game.checkAudio('sound returns with the tab')
   await context.close()
 }
 
@@ -388,11 +446,17 @@ async function closing(browser) {
   const { context, game } = await open(browser)
   await game.press('play')
   await game.next('started', /^started/)
+  await game.checkAudio('first video has sound before close')
   await game.press('close')
   await game.next('closed', /^closed$/)
   const late = await game.after(5000, /^(ended|error)/)
   check('no events after close', late.length === 0, JSON.stringify(late))
   check('the element stopped', (await game.element()).src === null)
+  check('close releases audio', await game.page.evaluate(() =>
+    window.__meter?.context.state === 'closed' && !window.__stream.active))
+  await game.press('play')
+  await game.next('plays again', /^started/)
+  await game.checkAudio('second video has sound')
   await context.close()
 }
 
@@ -438,6 +502,8 @@ async function main() {
     await failures(browser)
     await stall(browser)
     await autoplay(browser)
+    await muted(browser)
+    await visibility(browser)
     await strict(browser)
     await closing(browser)
     await prefetch(browser)

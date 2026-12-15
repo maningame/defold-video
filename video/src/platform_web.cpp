@@ -7,7 +7,7 @@
 #include "platform.h"
 
 extern "C" {
-void DefoldVideo_Init(int cors_bypass);
+void DefoldVideo_Init(int cors_bypass, int web_audio);
 int DefoldVideo_Open(const char* url, int muted);
 void DefoldVideo_Close();
 void DefoldVideo_Seek(double time);
@@ -78,9 +78,9 @@ static bool GetGLName(uint64_t handle, uint32_t* out)
 class WebBackend : public Backend
 {
 public:
-    WebBackend(bool cors_bypass) : m_Open(false)
+    WebBackend(const Settings& settings) : m_Open(false)
     {
-        DefoldVideo_Init(cors_bypass ? 1 : 0);
+        DefoldVideo_Init(settings.cors_bypass, settings.web_audio);
     }
 
     Mode GetMode()
@@ -166,7 +166,7 @@ private:
 
 Backend* PlatformCreate(const Settings& settings)
 {
-    return new WebBackend(settings.cors_bypass);
+    return new WebBackend(settings);
 }
 
 void PlatformDestroy(Backend* backend)

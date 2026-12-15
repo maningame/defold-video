@@ -147,6 +147,7 @@ local function play(self, url, options)
   options.texture = self.texture
   options.start_timeout = tonumber(page_option("timeout") or "") or options.start_timeout
   options.stall_timeout = tonumber(page_option("stall") or "") or options.stall_timeout
+  options.muted = page_option("muted") == "1"
   options.duration = 3
 
   if not video.play(url, options, on_video) then
