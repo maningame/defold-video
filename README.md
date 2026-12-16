@@ -37,7 +37,7 @@ The device picks the mode, not the game.
 Add to `game.project` → **Project → Dependencies**, then **Project → Fetch Libraries**:
 
 ```ini
-https://github.com/maningame/defold-video/archive/refs/tags/1.1.1.zip
+https://github.com/maningame/defold-video/archive/refs/tags/1.2.0.zip
 ```
 
 ## Quick start

@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 — 2026-12-16
 
-- HTML5: optional `[video] web_audio = 1` plays audio from a muted video through Web Audio to avoid system media controls.
+- HTML5: `[video] web_audio = 1` (off by default) keeps the `<video>` muted, so Chromium browsers show no system
+  media controls for it, and plays its sound through `captureStream()` and Web Audio. Without them (Safari, every
+  browser on iOS, Firefox) the video plays silently. `is_muted` of `get_state` reports the sound actually heard.
 
 ## 1.1.1 — 2026-12-15
 
