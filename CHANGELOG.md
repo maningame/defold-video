@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1 — 2026-12-16
+
+- HTML5, `[video] web_audio = 1`: without `captureStream()` or Web Audio (Safari, every browser on iOS, Firefox) the
+  element plays the sound itself, as without the setting, instead of a silent video. The same when capture fails.
+
 ## 1.2.0 — 2026-12-16
 
 - HTML5: `[video] web_audio = 1` (off by default) keeps the `<video>` muted, so Chromium browsers show no system

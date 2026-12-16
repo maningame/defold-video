@@ -37,7 +37,7 @@ The device picks the mode, not the game.
 Add to `game.project` → **Project → Dependencies**, then **Project → Fetch Libraries**:
 
 ```ini
-https://github.com/maningame/defold-video/archive/refs/tags/1.2.0.zip
+https://github.com/maningame/defold-video/archive/refs/tags/1.2.1.zip
 ```
 
 ## Quick start
@@ -122,7 +122,7 @@ Editor hints: `video/api/video.script_api`. The whole contract: [SPEC.md](SPEC.m
 - **Sound in browsers**: the video starts with sound; when the browser refuses, it plays muted and the first tap
   turns the sound on. A hidden tab pauses the video.
 - **Browser media controls** can appear even for a detached video. Set `[video] web_audio = 1` to keep the element
-  muted and play its audio via `captureStream()` and Web Audio. Without either API the video plays silently.
+  muted and play its audio via `captureStream()` and Web Audio. Without either API the element plays the sound itself.
 - **Android**: the layer is clear until the first frame, so your loading screen stays visible. It takes no touches,
   they go to the game: keep a modal screen under it. A failed playback is
   never reported as watched. Back from the background the video continues where it was. A 404 is `network` there.

@@ -149,6 +149,22 @@ const LibraryDefoldVideo = {
         }
       } catch (error) {
         DefoldVideo.close_audio();
+        video.muted = false;
+        DefoldVideo.play();
+      }
+    },
+
+    // Sound of the muted element through Web Audio ([video] web_audio). Null where the browser cannot capture it:
+    // there the element plays the sound itself
+    create_audio: function (video) {
+      if (!video.captureStream || !window.AudioContext) {
+        return null;
+      }
+
+      try {
+        return new AudioContext();
+      } catch (error) {
+        return null;
       }
     },
 
@@ -168,8 +184,10 @@ const LibraryDefoldVideo = {
     },
 
     is_muted: function () {
-      if (DefoldVideo.web_audio) {
-        return !DefoldVideo.audio_source || DefoldVideo.audio_context.state !== 'running';
+      const context = DefoldVideo.audio_context;
+
+      if (context) {
+        return !DefoldVideo.audio_source || context.state !== 'running';
       }
 
       return DefoldVideo.video.muted;
@@ -194,10 +212,10 @@ const LibraryDefoldVideo = {
         return;
       }
 
-      if (DefoldVideo.web_audio) {
-        const context = DefoldVideo.audio_context;
+      const context = DefoldVideo.audio_context;
 
-        if (context && context.state !== 'running') {
+      if (context) {
+        if (context.state !== 'running') {
           context.resume().catch(function () {});
         }
 
@@ -331,15 +349,8 @@ const LibraryDefoldVideo = {
     DefoldVideo.url = url;
     DefoldVideo.wants_sound = !muted;
 
-    video.muted = DefoldVideo.web_audio || !!muted;
-
-    if (DefoldVideo.web_audio && !muted && video.captureStream && window.AudioContext) {
-      try {
-        DefoldVideo.audio_context = new AudioContext();
-      } catch (error) {
-        DefoldVideo.audio_context = null;
-      }
-    }
+    DefoldVideo.audio_context = DefoldVideo.web_audio && !muted ? DefoldVideo.create_audio(video) : null;
+    video.muted = !!DefoldVideo.audio_context || !!muted;
 
     video.src = DefoldVideo.source_url(url);
     video.load();

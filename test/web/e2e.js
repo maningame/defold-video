@@ -364,15 +364,33 @@ async function autoplay(browser) {
 }
 
 async function muted(browser) {
-  for (const query of ['?muted=1', '?no_capture=1']) {
-    const { context, game } = await open(browser, query)
-    await game.press('play')
-    await game.next('starts without sound ' + query, /^started/)
-    await game.clickEmpty()
-    check('taps keep the video silent ' + query, (await game.element()).muted &&
-      await game.page.evaluate(() => !window.__meter))
-    await context.close()
-  }
+  const { context, game } = await open(browser, '?muted=1')
+  await game.press('play')
+  await game.next('starts without sound', /^started/)
+  await game.clickEmpty()
+  check('taps keep a muted video silent', (await game.element()).muted &&
+    await game.page.evaluate(() => !window.__meter))
+  await context.close()
+}
+
+async function noCapture(browser) {
+  console.log('== no captureStream (Safari, iOS, Firefox): the element plays the sound')
+  let { context, game } = await open(browser, '?no_capture=1')
+  await game.press('play')
+  await game.next('starts without capture', /^started/)
+  await sleep(300)
+  check('the element plays the sound itself', !(await game.element()).muted &&
+    await game.page.evaluate(() => !window.__meter))
+  await context.close()
+
+  ;({ context, game } = await open(browser, '?no_capture=1&autoplay=1'))
+  await game.next('without a gesture it plays muted', /^muted true$/, 8000)
+  await game.next('starts on load without capture', /^started 640x360/)
+  await game.clickEmpty()
+  await game.next('the first tap turns the sound of the element on', /^muted false$/, 3000)
+  check('the element is not muted any more', !(await game.element()).muted)
+  await game.press('close')
+  await context.close()
 }
 
 async function visibility(browser) {
@@ -503,6 +521,7 @@ async function main() {
     await stall(browser)
     await autoplay(browser)
     await muted(browser)
+    await noCapture(browser)
     await visibility(browser)
     await strict(browser)
     await closing(browser)

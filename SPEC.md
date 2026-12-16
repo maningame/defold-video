@@ -140,8 +140,8 @@ the next smaller ones may still fit.
   tap in the game before any video loads the empty element.
 - With `[video] web_audio = 1` the element stays muted even after a gesture, so Chromium does not open system
   media controls. Its audio track goes through `captureStream()` to Web Audio. No second download or playback clock.
-  Without capture or Web Audio the video plays silently. `is_muted` reports the audio output, and `muted = true`
-  skips capture. Closing a session disconnects its source, stops its tracks and closes its audio context.
+  Without capture or Web Audio (Safari, every browser on iOS, Firefox) the element plays the sound itself, as without
+  the setting. `is_muted` reports the audio output, and `muted = true` skips capture. Closing a session disconnects its source, stops its tracks and closes its audio context.
 - A hidden tab pauses the video, a visible one resumes it. A pause that the game did not ask for (media keys,
   headset) is undone.
 - The server of the video must send `Access-Control-Allow-Origin` for requests without credentials.
