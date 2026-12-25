@@ -19,7 +19,10 @@ const LibraryDefoldVideo = {
     HAVE_CURRENT_DATA: 2,
 
     video: null,
+    // '' without a session; also after its end, when the element is let go (DefoldVideo_Finish)
     url: '',
+    // Number of the session: promises of play() answer later, maybe already in another one
+    session: 0,
     cors_bypass: false,
     wants_sound: true,
     web_audio: false,
@@ -89,7 +92,13 @@ const LibraryDefoldVideo = {
 
       video.addEventListener('error', function () {
         const media_error = video.error;
-        const code = media_error ? media_error.code : 0;
+
+        // load() of the next video clears the error: this event is about the closed one
+        if (!media_error) {
+          return;
+        }
+
+        const code = media_error.code;
         const errors = DefoldVideo.ERROR;
         // MediaError: 1 aborted, 2 network, 3 decode, 4 source not supported (a refused CORS request looks the same)
         const error = code === 2 ? errors.NETWORK : code === 3 ? errors.DECODE : code === 4 ? errors.SOURCE : errors.PLAYER;
@@ -131,6 +140,12 @@ const LibraryDefoldVideo = {
       return video;
     },
 
+    // Everything that plays the element outside of the engine update asks here first. An ended video would play again
+    // from the start
+    can_play: function () {
+      return !!DefoldVideo.url && !DefoldVideo.error && !DefoldVideo.video.ended && !document.hidden;
+    },
+
     connect_audio: function () {
       const context = DefoldVideo.audio_context;
       const video = DefoldVideo.video;
@@ -149,8 +164,11 @@ const LibraryDefoldVideo = {
         }
       } catch (error) {
         DefoldVideo.close_audio();
-        video.muted = false;
-        DefoldVideo.play();
+
+        if (DefoldVideo.can_play()) {
+          video.muted = false;
+          DefoldVideo.play();
+        }
       }
     },
 
@@ -222,7 +240,7 @@ const LibraryDefoldVideo = {
         return;
       }
 
-      if (video.muted && DefoldVideo.wants_sound) {
+      if (video.muted && DefoldVideo.wants_sound && DefoldVideo.can_play()) {
         video.muted = false;
         DefoldVideo.play();
       }
@@ -232,29 +250,21 @@ const LibraryDefoldVideo = {
     on_visibility: function () {
       const video = DefoldVideo.video;
 
-      if (!DefoldVideo.url || video.ended) {
-        return;
-      }
-
-      if (document.hidden) {
+      if (DefoldVideo.url && document.hidden) {
         video.pause();
-
-        return;
+      } else if (DefoldVideo.can_play()) {
+        DefoldVideo.play();
       }
-
-      DefoldVideo.play();
     },
 
     // A pause the game did not ask for (media keys, a headset): the video is watched to the end
     on_pause: function () {
-      const video = DefoldVideo.video;
-
-      if (!DefoldVideo.url || video.ended || document.hidden) {
+      if (!DefoldVideo.can_play()) {
         return;
       }
 
       setTimeout(function () {
-        if (DefoldVideo.url && video.paused && !video.ended && !document.hidden) {
+        if (DefoldVideo.can_play() && DefoldVideo.video.paused) {
           DefoldVideo.play();
         }
       }, 0);
@@ -263,6 +273,7 @@ const LibraryDefoldVideo = {
     // The browser may refuse sound: then the video plays muted until the first tap
     play: function () {
       const video = DefoldVideo.video;
+      const session = DefoldVideo.session;
       const promise = video.play();
 
       if (!promise || !promise.catch) {
@@ -270,7 +281,7 @@ const LibraryDefoldVideo = {
       }
 
       promise.catch(function (error) {
-        if (!DefoldVideo.url || !error || error.name !== 'NotAllowedError') {
+        if (DefoldVideo.session !== session || !DefoldVideo.url || !error || error.name !== 'NotAllowedError') {
           return;
         }
 
@@ -282,6 +293,11 @@ const LibraryDefoldVideo = {
 
         video.muted = true;
 
+        // Hidden or ended meanwhile: on_visibility plays it muted later
+        if (!DefoldVideo.can_play()) {
+          return;
+        }
+
         const retry = video.play();
 
         if (!retry || !retry.catch) {
@@ -289,7 +305,9 @@ const LibraryDefoldVideo = {
         }
 
         retry.catch(function (retry_error) {
-          if (DefoldVideo.url && retry_error && retry_error.name === 'NotAllowedError') {
+          const is_refused = retry_error && retry_error.name === 'NotAllowedError';
+
+          if (is_refused && DefoldVideo.session === session) {
             DefoldVideo.fail(DefoldVideo.ERROR.AUTOPLAY, 0);
           }
         });
@@ -329,6 +347,62 @@ const LibraryDefoldVideo = {
         };
       }
     },
+
+    // The binding and the row order are put back as they were: the engine remembers its own and does not set them again
+    upload: function (gl_name) {
+      const gl = GL.currentContext ? GL.currentContext.GLctx : null;
+      const texture = GL.textures[gl_name];
+
+      if (!gl || !texture) {
+        DefoldVideo.fail(DefoldVideo.ERROR.TEXTURE, 0);
+
+        return false;
+      }
+
+      const binding = gl.getParameter(gl.TEXTURE_BINDING_2D);
+      const is_flipped = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
+      let is_copied = true;
+
+      try {
+        DefoldVideo.copy(gl, texture, DefoldVideo.video);
+      } catch (error) {
+        is_copied = false;
+        DefoldVideo.fail(error && error.name === 'SecurityError' ? DefoldVideo.ERROR.CORS : DefoldVideo.ERROR.TEXTURE, 0);
+      }
+
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, is_flipped);
+      gl.bindTexture(gl.TEXTURE_2D, binding);
+
+      return is_copied;
+    },
+
+    // Stops the element and frees what it holds
+    release: function () {
+      const video = DefoldVideo.video;
+
+      DefoldVideo.close_audio();
+      DefoldVideo.url = '';
+      DefoldVideo.session++;
+      DefoldVideo.reset();
+
+      if (!video) {
+        return;
+      }
+
+      video.pause();
+      video.removeAttribute('src');
+      // Without load() the element would keep loading the closed video
+      video.load();
+    },
+
+    // The next prefetch of the url tries again
+    forget_prefetch: function (source, link) {
+      delete DefoldVideo.prefetched[source];
+
+      if (link) {
+        link.remove();
+      }
+    },
   },
 
   DefoldVideo_Init: function (cors_bypass, web_audio) {
@@ -347,6 +421,7 @@ const LibraryDefoldVideo = {
 
     DefoldVideo.reset();
     DefoldVideo.url = url;
+    DefoldVideo.session++;
     DefoldVideo.wants_sound = !muted;
 
     DefoldVideo.audio_context = DefoldVideo.web_audio && !muted ? DefoldVideo.create_audio(video) : null;
@@ -377,20 +452,23 @@ const LibraryDefoldVideo = {
   },
 
   DefoldVideo_Close: function () {
+    DefoldVideo.release();
+  },
+
+  // The end is taken: the last frame goes into the texture for good, and the element is empty. Media keys, the media
+  // controls of the browser and gestures have nothing to play again
+  DefoldVideo_Finish: function (gl_name) {
     const video = DefoldVideo.video;
 
-    DefoldVideo.close_audio();
-    DefoldVideo.url = '';
-    DefoldVideo.reset();
-
-    if (!video) {
+    if (!video || !DefoldVideo.url) {
       return;
     }
 
-    video.pause();
-    video.removeAttribute('src');
-    // Without load() the element would keep loading the closed video
-    video.load();
+    if (video.readyState >= DefoldVideo.HAVE_CURRENT_DATA && video.videoWidth && video.videoHeight) {
+      DefoldVideo.upload(gl_name);
+    }
+
+    DefoldVideo.release();
   },
 
   // Order of the fields matches PollField in platform_web.cpp
@@ -403,7 +481,8 @@ const LibraryDefoldVideo = {
       duration,
       is_open ? video.videoWidth : 0,
       is_open ? video.videoHeight : 0,
-      is_open && video.ended ? 1 : 0,
+      // A seek to the end is not the end yet: there is no frame of it
+      is_open && video.ended && !video.seeking ? 1 : 0,
       is_open && DefoldVideo.is_muted() ? 1 : 0,
       DefoldVideo.has_frame ? 1 : 0,
       DefoldVideo.error,
@@ -415,8 +494,7 @@ const LibraryDefoldVideo = {
     }
   },
 
-  // A frame goes into the texture only when it is new. The texture binding is put back as it was: the engine
-  // remembers its own and does not bind it again
+  // A frame goes into the texture only when it is new
   DefoldVideo_Upload: function (gl_name) {
     const video = DefoldVideo.video;
 
@@ -428,33 +506,7 @@ const LibraryDefoldVideo = {
       return 0;
     }
 
-    if (!DefoldVideo.is_new_frame(video)) {
-      return 0;
-    }
-
-    const gl = GL.currentContext ? GL.currentContext.GLctx : null;
-    const texture = GL.textures[gl_name];
-
-    if (!gl || !texture) {
-      DefoldVideo.fail(DefoldVideo.ERROR.TEXTURE, 0);
-
-      return 0;
-    }
-
-    const previous = gl.getParameter(gl.TEXTURE_BINDING_2D);
-    let is_copied = true;
-
-    try {
-      DefoldVideo.copy(gl, texture, video);
-    } catch (error) {
-      is_copied = false;
-      DefoldVideo.fail(error && error.name === 'SecurityError' ? DefoldVideo.ERROR.CORS : DefoldVideo.ERROR.TEXTURE, 0);
-    }
-
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.bindTexture(gl.TEXTURE_2D, previous);
-
-    if (!is_copied) {
+    if (!DefoldVideo.is_new_frame(video) || !DefoldVideo.upload(gl_name)) {
       return 0;
     }
 
@@ -489,13 +541,24 @@ const LibraryDefoldVideo = {
       link.as = 'video';
       link.crossOrigin = 'anonymous';
       link.href = url;
+      link.onerror = function () {
+        DefoldVideo.forget_prefetch(source, link);
+      };
 
       document.head.appendChild(link);
 
       return 1;
     }
 
-    fetch(url, { mode: 'cors', credentials: 'omit' }).catch(function () {});
+    fetch(url, { mode: 'cors', credentials: 'omit' })
+      .then(function (response) {
+        if (!response.ok) {
+          DefoldVideo.forget_prefetch(source, null);
+        }
+      })
+      .catch(function () {
+        DefoldVideo.forget_prefetch(source, null);
+      });
 
     return 1;
   },

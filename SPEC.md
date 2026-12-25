@@ -57,7 +57,11 @@ later frame. When that script is deleted, the session closes without events.
 | `EVENT_ENDED` | the video was watched to the end | `duration` |
 | `EVENT_ERROR` | the video cannot be shown; the session is already closed | `error`, `code` |
 
-After `EVENT_ENDED` the session stays open: the texture keeps the last frame, the overlay keeps showing it. The game
+A session gives one `EVENT_ENDED` or one `EVENT_ERROR`, never both. An end without a single frame (a sound file, a
+picture the device cannot decode) is an error, not a view.
+
+After `EVENT_ENDED` the session stays open: the texture keeps the last frame, the overlay keeps showing it, and nothing
+(a tap, a key, media keys, the tab shown again) plays the video once more. `get_state` keeps what it had then. The game
 draws what comes next (with the overlay it cannot draw over the video, so it prepares its own picture, for example
 a poster image) and calls `close`. `close` may be called from the callback.
 
@@ -68,7 +72,7 @@ Errors:
 | `timeout` | no first frame within `start_timeout` |
 | `network` | the network failed while loading |
 | `decode` | the file is broken or the codec is not supported |
-| `source` | the url gives no video: 404, not a video, unsupported source. Browsers report a refused CORS request this way too |
+| `source` | the url gives no video: 404, not a video, a sound without a picture, unsupported source. Browsers report a refused CORS request this way too |
 | `cors` | the browser refused to give the frames to WebGL: the server sent no `Access-Control-Allow-Origin` |
 | `autoplay` | the browser refused to start the video even without sound |
 | `texture` | the frame could not be copied into the texture |
@@ -76,8 +80,9 @@ Errors:
 | `stall` | the video started, then its time stood still for `stall_timeout`: the network went away in the middle and the player reports nothing |
 
 `code` is the platform code when there is one (`MediaError.code` in browsers; on Android `extra` of the
-`MediaPlayer` error, or `what` when `extra` is 0), else 0. Android cannot tell a 404 from a broken network: an
-unreachable url is `network` there.
+`MediaPlayer` error, or `what` when `extra` is 0), else 0. Android does not tell a 404 or an error page from other
+failures: they come as `network`, `decode` or `player`, and as `timeout` when `MediaPlayer` keeps trying longer than
+`start_timeout`.
 
 ### State
 
@@ -95,9 +100,9 @@ unreachable url is `network` there.
 ### Stall timeout
 
 A started video whose time does not move counts the stall like the start timeout counts the wait: by engine frames, at
-most 0.5 s per frame, so a hidden tab or a paused app does not count. Any change of the time starts the count again,
-also a seek back of the honest view. A video held ahead of the clock on every frame does not play at all and ends
-with `stall`. After `EVENT_ENDED` the video stands on its last frame, and nothing is counted.
+most 0.5 s per frame, so a hidden tab or a paused app does not count. The count begins with the frame after
+`EVENT_STARTED`. Any change of the time starts it again, except a jump that the honest view sends back and the way back
+itself: a video held ahead of the clock, or at its end, does not play and ends with `stall`. After `EVENT_ENDED` the video stands on its last frame, and nothing is counted.
 
 ### Honest view
 
@@ -117,14 +122,24 @@ the next smaller ones may still fit.
 
 | Option | Type | Default | Meaning |
 |---|---|---|---|
-| `budget` | number | 33554432 (32 MiB) | bytes for all items |
+| `budget` | number | 33554432 (32 MiB) | bytes for all items. Android holds the real files to it too, whatever `size` says |
 | `unmetered_only` | boolean | true | Android: download only on an unmetered network (Wi-Fi) |
 
 - **HTML5**: `<link rel=prefetch as=video crossorigin=anonymous>` into the browser cache, once per url per page.
-  Nothing is loaded with Save-Data or on 2G. The cache is the browser's, `is_cached` is always false.
+  A url that failed is tried again by the next call. Nothing is loaded with Save-Data or on 2G. The cache is the
+  browser's, `is_cached` is always false.
 - **Android**: files in `<cacheDir>/defold-video/`, one per url, downloaded one at a time into a `.part` file and
-  renamed when complete. Every call deletes the files that are not in the list, on any network. `play` of a url
-  with a complete file plays the file.
+  renamed when complete. Every call deletes the files that are not in the list, on any network, except the file of the
+  open video: that one goes with `close`. `play` of a url with a complete file plays the file.
+  - Only MP4, 3GP, MOV, WebM and MKV are kept, told by their first bytes and not by `Content-Type`; MP4 must have its
+    whole index and media. An error page sent as 200 is dropped at its first bytes. The size must be `Content-Length`
+    when the server sends one.
+  - A download stops when it gets over what is left of the budget or leaves less than 16 MiB of free space.
+  - The network is checked before every file and once a second during a download. Without a network that may be used the
+    rest waits for one (Android 7.0 and newer, at most 10 times per call; older ones wait for the next call).
+  - A new call replaces the last one. A running download goes on when its url is in the new list too, else it stops.
+  - A file that does not play is deleted. When nothing was shown yet, the url itself plays instead, once and within the
+    same `start_timeout`. A url that gave such a file twice is not downloaded again until the app restarts.
 - **Stub, none**: nothing.
 
 ## Web
@@ -134,7 +149,8 @@ the next smaller ones may still fit.
 - On every engine update a new frame (by `requestVideoFrameCallback`, else by a change of `currentTime`) is copied
   into the texture with `texImage2D` / `texSubImage2D`, rows flipped. WebGL reallocates the texture to the size of
   the video; the engine keeps its own size, so the gui node must use the whole texture (UV 0..1) and be sized by
-  `width` / `height` of `EVENT_STARTED`. The texture binding is restored after the copy.
+  `width` / `height` of `EVENT_STARTED`. The texture binding and the row order are restored after the copy.
+- After the end the last frame is copied once more and the element is emptied, so the browser has nothing to replay.
 - Sound: the video starts with sound. When the browser refuses, it plays muted and the first tap, click or key in
   the page turns the sound on. Safari lets an element play sound when it was loaded inside a gesture, so the first
   tap in the game before any video loads the empty element.
@@ -155,11 +171,15 @@ the next smaller ones may still fit.
   is clear until the first frame, so the loading screen of the game stays visible; from the first frame it is black.
   It does not take touches: they go to the game, so the game keeps a modal screen under it.
 - The player is `MediaPlayer`. `EVENT_STARTED` comes with the first rendered frame (`MEDIA_INFO_VIDEO_RENDERING_START`),
-  `EVENT_ENDED` with completion, `EVENT_ERROR` with any error: a failed playback is never reported as completed.
+  `EVENT_ENDED` with completion after it, `EVENT_ERROR` with any error: a failed playback is never reported as completed.
+  Completion without a rendered frame and a picture that stops while the sound goes on (`MEDIA_INFO_VIDEO_NOT_PLAYING`)
+  are `decode`; a source without a video track is `source` before it plays.
   A source that cannot be set (missing file, bad url) is `source`; `MEDIA_ERROR_IO` and timeouts are `network`;
   `MEDIA_ERROR_MALFORMED` and `MEDIA_ERROR_UNSUPPORTED` are `decode`; the rest is `player`.
 - The app goes to the background: the surface is destroyed and the position remembered; back in the foreground the
-  video continues from there.
+  video continues from there. Android 8.0 and newer are asked for the exact position. Older ones have no such request:
+  where they go on is up to the device, at worst from the key frame before the position. After the end a copy of the
+  last frame is shown (Android 7.0 and newer; on older ones the player is asked for a frame near the end).
 - The layer is removed by `close`, by `EVENT_ERROR`, and when the engine shuts down.
 - Permission `ACCESS_NETWORK_STATE` comes with the extension manifest (for `unmetered_only`).
 
@@ -171,6 +191,7 @@ the next smaller ones may still fit.
 |---|---|---|
 | `stub` | 0 | `MODE_STUB` on Windows, macOS and Linux. Never on phones or the web |
 | `cors_bypass` | 0 | web: `cors=1` in the query of every url |
+| `web_audio` | 0 | web: the element stays muted, its sound goes through Web Audio, see "Web" |
 
 ## Content
 
@@ -182,6 +203,7 @@ What a video for all platforms needs:
   picture after the end (the last frame for buttons) comes as a separate image.
 - `Access-Control-Allow-Origin` on the server for the web.
 - The size in bytes known in advance, for `prefetch`.
+- A key frame every second or two (`-g 60`): back from the background Android has less to decode up to the position.
 
 ## Not in 1.0
 

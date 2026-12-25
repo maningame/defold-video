@@ -122,7 +122,10 @@ public:
     virtual void Poll(double now, Playback* out) = 0;
     virtual bool CanSeek() = 0;
     virtual void Seek(double time) = 0;
-    virtual void Prefetch(const std::vector<std::string>& urls, bool unmetered_only) = 0;
+    // The core took the end of the video: it stays on its last frame until Close and never plays again
+    virtual void Finish() {}
+    // `budget` is for the real files: the sizes the urls were picked by are only what the game said
+    virtual void Prefetch(const std::vector<std::string>& urls, double budget, bool unmetered_only) = 0;
     virtual bool IsCached(const std::string& url) = 0;
 };
 
@@ -160,7 +163,7 @@ public:
     void Poll(double now, Playback* out);
     bool CanSeek();
     void Seek(double time);
-    void Prefetch(const std::vector<std::string>& urls, bool unmetered_only);
+    void Prefetch(const std::vector<std::string>& urls, double budget, bool unmetered_only);
     bool IsCached(const std::string& url);
 
 private:
@@ -197,6 +200,7 @@ public:
 
 private:
     void Push(std::vector<Event>* events, EventType type, Error error, int code);
+    void Fail(std::vector<Event>* events, Error error, int code);
     void Finish();
 
     Backend* m_Backend;
@@ -208,8 +212,8 @@ private:
     bool m_Ended;
     double m_Last;
     double m_Waited;
-    double m_Played;    // time of the video when it last moved
-    double m_Stalled;   // how long it stands still since then
+    double m_Played;    // time of the video when the view last went on
+    double m_Stalled;   // how long it stands since then
     Options m_Options;
     Playback m_Status;
     Watch m_Watch;

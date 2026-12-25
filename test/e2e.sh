@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Everything that runs without a device: host tests of the core, the example built by the Defold build server for the
+# Everything that runs without a device: host tests of the core and of the Android side, the example built by the Defold build server for the
 # web (headless Chromium: real videos from another origin) and for Linux (Xvfb: the stub), a Windows build (the stub
 # compiles for the editor there) and an Android build.
 #
 #   test/e2e.sh
 #
-# Needs java, node, `npm install` here (playwright-core), a chrome-headless-shell in ~/.cache/ms-playwright, ffmpeg
+# Needs a JDK, clang, node, `npm install` here (playwright-core), a chrome-headless-shell in ~/.cache/ms-playwright, ffmpeg
 # and Xvfb. BOB is bob.jar 1.14.2 (1.14.1 works too). Builds go to WORK; the build/ folder of the copy is wiped before
 # each build, a stale one makes bob mix old and new engines.
 
@@ -18,6 +18,7 @@ BUILD_SERVER=${BUILD_SERVER:-https://build.defold.com}
 mkdir -p "$WORK"
 
 WORK=$WORK test/host.sh
+WORK=$WORK test/android.sh
 
 bundle() { # bundle <platform> <output> [extra bob args]
   local platform=$1 output=$2
@@ -56,7 +57,9 @@ echo "  ok   the stub compiles for the editor on Windows"
 echo "== android build"
 bundle arm64-android "$WORK/android"
 APK=$(ls "$WORK"/android/*/*.apk)
-unzip -p "$APK" classes.dex | grep -q "com/maningame/video/VideoOverlay"
+for class in VideoOverlay VideoCache VideoNetwork; do
+  unzip -p "$APK" 'classes*.dex' | grep -aq "com/maningame/video/$class"
+done
 echo "  ok   the overlay classes are in the APK"
 
 echo "all tests passed"

@@ -52,6 +52,8 @@ struct Report
 
 static dmMutex::HMutex g_Mutex = 0;
 static Report g_Report;
+// Never starts over: after sys.reboot the UI thread may still report the last video of the old overlay
+static int g_LastToken = 0;
 
 static void ResetReport(int token)
 {
@@ -105,19 +107,17 @@ static void JNICALL NativeEnded(JNIEnv*, jclass, jint token)
 {
     DM_MUTEX_SCOPED_LOCK(g_Mutex);
 
-    if (g_Report.token != token)
-        return;
-
-    // A video that ends before its first frame was reported still had one on screen
-    g_Report.is_started = true;
-    g_Report.is_ended = true;
+    // The core tells a view from an end without a frame, so the start is not made up here. The first of the end and an
+    // error stands
+    if (g_Report.token == token && g_Report.error == ANDROID_NONE)
+        g_Report.is_ended = true;
 }
 
 static void JNICALL NativeError(JNIEnv*, jclass, jint token, jint kind, jint code)
 {
     DM_MUTEX_SCOPED_LOCK(g_Mutex);
 
-    if (g_Report.token != token || g_Report.error != ANDROID_NONE)
+    if (g_Report.token != token || g_Report.error != ANDROID_NONE || g_Report.is_ended)
         return;
 
     g_Report.error = kind > 0 ? kind : ANDROID_PLAYER;
@@ -130,7 +130,7 @@ static void JNICALL NativeError(JNIEnv*, jclass, jint token, jint kind, jint cod
 class AndroidBackend : public Backend
 {
 public:
-    AndroidBackend() : m_Overlay(0), m_Token(0), m_Open(false), m_Muted(false)
+    AndroidBackend() : m_Overlay(0), m_Open(false), m_Muted(false)
     {
         m_Methods.open = 0;
         m_Methods.close = 0;
@@ -175,7 +175,7 @@ public:
         m_Methods.open = env->GetMethodID(overlay_class, "open", "(ILjava/lang/String;Z)V");
         m_Methods.close = env->GetMethodID(overlay_class, "close", "()V");
         m_Methods.is_cached = env->GetMethodID(overlay_class, "isCached", "(Ljava/lang/String;)Z");
-        m_Methods.prefetch = env->GetMethodID(overlay_class, "prefetch", "([Ljava/lang/String;Z)V");
+        m_Methods.prefetch = env->GetMethodID(overlay_class, "prefetch", "([Ljava/lang/String;DZ)V");
         m_Methods.destroy = env->GetMethodID(overlay_class, "destroy", "()V");
 
         if (CheckException(env, "GetMethodID") || !constructor || !m_Methods.open || !m_Methods.close ||
@@ -236,14 +236,15 @@ public:
         if (CheckException(env, "NewStringUTF") || !jurl)
             return false;
 
-        m_Token = m_Token + 1 > 0 ? m_Token + 1 : 1;
+        g_LastToken = g_LastToken == 0x7fffffff ? 1 : g_LastToken + 1;
 
         {
             DM_MUTEX_SCOPED_LOCK(g_Mutex);
-            ResetReport(m_Token);
+            ResetReport(g_LastToken);
         }
 
-        env->CallVoidMethod(m_Overlay, m_Methods.open, (jint)m_Token, jurl, (jboolean)(options.muted ? JNI_TRUE : JNI_FALSE));
+        env->CallVoidMethod(m_Overlay, m_Methods.open, (jint)g_LastToken, jurl,
+                            (jboolean)(options.muted ? JNI_TRUE : JNI_FALSE));
         env->DeleteLocalRef(jurl);
 
         if (CheckException(env, "open"))
@@ -316,7 +317,7 @@ public:
         (void)time;
     }
 
-    void Prefetch(const std::vector<std::string>& urls, bool unmetered_only)
+    void Prefetch(const std::vector<std::string>& urls, double budget, bool unmetered_only)
     {
         dmAndroid::ThreadAttacher thread;
         JNIEnv* env = thread.GetEnv();
@@ -325,6 +326,10 @@ public:
             return;
 
         jclass string_class = env->FindClass("java/lang/String");
+
+        if (CheckException(env, "FindClass") || !string_class)
+            return;
+
         jobjectArray array = env->NewObjectArray((jsize)urls.size(), string_class, 0);
 
         if (CheckException(env, "NewObjectArray") || !array)
@@ -336,11 +341,20 @@ public:
         for (size_t i = 0; i < urls.size(); ++i)
         {
             jstring jurl = env->NewStringUTF(urls[i].c_str());
+
+            if (CheckException(env, "NewStringUTF") || !jurl)
+            {
+                env->DeleteLocalRef(array);
+                env->DeleteLocalRef(string_class);
+                return;
+            }
+
             env->SetObjectArrayElement(array, (jsize)i, jurl);
             env->DeleteLocalRef(jurl);
         }
 
-        env->CallVoidMethod(m_Overlay, m_Methods.prefetch, array, (jboolean)(unmetered_only ? JNI_TRUE : JNI_FALSE));
+        env->CallVoidMethod(m_Overlay, m_Methods.prefetch, array, (jdouble)budget,
+                            (jboolean)(unmetered_only ? JNI_TRUE : JNI_FALSE));
         CheckException(env, "prefetch");
         env->DeleteLocalRef(array);
         env->DeleteLocalRef(string_class);
@@ -355,6 +369,10 @@ public:
             return false;
 
         jstring jurl = env->NewStringUTF(url.c_str());
+
+        if (CheckException(env, "NewStringUTF") || !jurl)
+            return false;
+
         jboolean cached = env->CallBooleanMethod(m_Overlay, m_Methods.is_cached, jurl);
         env->DeleteLocalRef(jurl);
         return !CheckException(env, "isCached") && cached;
@@ -371,7 +389,6 @@ private:
     } m_Methods;
 
     jobject m_Overlay;
-    int m_Token;
     bool m_Open;
     bool m_Muted;
 };

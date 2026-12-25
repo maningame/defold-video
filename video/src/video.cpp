@@ -142,10 +142,8 @@ static void Dispatch()
         if (!g_Binding.callback || g_Binding.session != event.session)
             continue;
 
-        if (!dmScript::IsCallbackValid(g_Binding.callback))
-            continue;
-
-        Call(event);
+        if (dmScript::IsCallbackValid(g_Binding.callback))
+            Call(event);
 
         // An error closes the session in the core: its callback is done
         if (event.type == EVENT_ERROR && g_Binding.session == event.session)

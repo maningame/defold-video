@@ -35,18 +35,21 @@ public:
     bool accept;
     bool can_seek;
     bool is_open;
+    bool ignore_seek;       // the player takes the seek and stays where it was
     int opened;
     int closed;
+    int finished;
     std::string url;
     Options options;
     Playback status;
     std::vector<double> seeks;
     std::vector<std::string> prefetched;
+    double budget;
     bool unmetered_only;
     std::vector<std::string> cached;
 
-    FakeBackend(Mode mode) : mode(mode), accept(true), can_seek(true), is_open(false), opened(0), closed(0),
-                             unmetered_only(false) {}
+    FakeBackend(Mode mode) : mode(mode), accept(true), can_seek(true), is_open(false), ignore_seek(false), opened(0),
+                             closed(0), finished(0), budget(0), unmetered_only(false) {}
 
     Mode GetMode() { return mode; }
 
@@ -80,13 +83,20 @@ public:
     void Seek(double time)
     {
         seeks.push_back(time);
+
+        if (ignore_seek)
+            return;
+
         status.time = time;
         status.is_ended = false;
     }
 
-    void Prefetch(const std::vector<std::string>& urls, bool u)
+    void Finish() { ++finished; }
+
+    void Prefetch(const std::vector<std::string>& urls, double b, bool u)
     {
         prefetched = urls;
+        budget = b;
         unmetered_only = u;
     }
 
@@ -482,6 +492,193 @@ static void TestStall()
     CHECK(!core.IsActive());
 }
 
+// The first frame starts the count: the wait before it belongs to the start timeout
+static void TestStallFromStart()
+{
+    FakeBackend android(MODE_OVERLAY);
+    Core core;
+    core.SetBackend(&android);
+
+    Options options;
+    options.stall_timeout = 0.25;
+    core.Play("a.mp4", options, 0);
+    Step(core, 0);
+    android.status.has_frame = true;
+    std::vector<Event> events = Step(core, 0.30);
+    CHECK(events.size() == 1 && events[0].type == EVENT_STARTED);
+    CHECK(core.IsActive());
+    CHECK(Step(core, 0.50).empty());
+    events = Step(core, 0.56);
+    CHECK(events.size() == 1 && events[0].error == VIDEO_ERROR_STALL);
+}
+
+// Runs a strict session of a 10 s video that is always at its end; returns the time of the terminal event, -1 without
+// one in `limit` seconds
+static double RunHeldAtEnd(bool ignore_seek, double stall_timeout, double step, double limit, Error* error, size_t* seeks)
+{
+    FakeBackend web(MODE_TEXTURE);
+    web.ignore_seek = ignore_seek;
+    Core core;
+    core.SetBackend(&web);
+    Options options = TextureOptions();
+    options.strict = true;
+    options.stall_timeout = stall_timeout;
+    core.Play("a.mp4", options, 0);
+    Step(core, 0);
+    *error = VIDEO_ERROR_NONE;
+    double fired = -1;
+
+    for (int i = 1; i * step <= limit && fired < 0; ++i)
+    {
+        // On every second poll the video is where the core sent it, on the others at the end again
+        if (ignore_seek || i % 2)
+        {
+            web.status.has_frame = true;
+            web.status.duration = 10;
+            web.status.time = 10;
+            web.status.is_ended = true;
+        }
+
+        std::vector<Event> events = Step(core, i * step);
+
+        for (size_t j = 0; j < events.size(); ++j)
+        {
+            CHECK(events[j].type != EVENT_ENDED);
+
+            if (events[j].type == EVENT_ERROR)
+            {
+                fired = i * step;
+                *error = events[j].error;
+            }
+        }
+    }
+
+    *seeks = web.seeks.size();
+    CHECK(core.IsActive() == (fired < 0));
+    return fired;
+}
+
+// An end that comes too early again and again never becomes a view, and the session does not hang on it
+static void TestStrictHeldAtEnd()
+{
+    Error error;
+    size_t seeks;
+
+    double fired = RunHeldAtEnd(true, 2, 0.1, 10, &error, &seeks);
+    CHECK(error == VIDEO_ERROR_STALL);
+    CHECK(fired > 2 && fired < 2.35);
+    CHECK(seeks > 0);
+
+    // The seek works, and the end is back on the next frame: the time jumps, the view does not go on
+    fired = RunHeldAtEnd(false, 2, 0.1, 10, &error, &seeks);
+    CHECK(error == VIDEO_ERROR_STALL);
+    CHECK(fired > 2 && fired < 2.35);
+
+    // At a low frame rate the same: a frame counts as at most half a second
+    fired = RunHeldAtEnd(true, 2, 1, 30, &error, &seeks);
+    CHECK(error == VIDEO_ERROR_STALL);
+    CHECK(fired >= 4 && fired <= 6);
+
+    // 0 turns the count off here too
+    fired = RunHeldAtEnd(true, 0, 0.1, 60, &error, &seeks);
+    CHECK(fired < 0 && error == VIDEO_ERROR_NONE);
+}
+
+// One early end (the console) is sent back once and the view goes on to an honest end
+static void TestStrictEarlyEndOnce()
+{
+    FakeBackend web(MODE_TEXTURE);
+    Core core;
+    core.SetBackend(&web);
+    Options options = TextureOptions();
+    options.strict = true;
+    options.stall_timeout = 1;
+    core.Play("a.mp4", options, 0);
+    Step(core, 0);
+    web.status.has_frame = true;
+    web.status.duration = 3;
+    double now = 0;
+    double ended_at = 0;
+
+    for (int i = 1; i <= 100 && !ended_at; ++i)
+    {
+        now += 0.1;
+        web.status.time = web.status.time + 0.1 > 3 ? 3 : web.status.time + 0.1;
+
+        if (i == 5)
+            web.status.time = 3;
+
+        web.status.is_ended = web.status.time >= 3;
+        std::vector<Event> events = Step(core, now);
+
+        for (size_t j = 0; j < events.size(); ++j)
+        {
+            CHECK(events[j].type != EVENT_ERROR);
+
+            if (events[j].type == EVENT_ENDED)
+                ended_at = now;
+        }
+    }
+
+    CHECK(web.seeks.size() == 1);
+    CHECK(ended_at > 1.9);
+    CHECK(web.finished == 1);
+}
+
+// The end without a single frame is not a view: a sound file, a video track that cannot be decoded
+static void TestEndWithoutFrame()
+{
+    for (int strict = 0; strict < 2; ++strict)
+    {
+        FakeBackend web(MODE_TEXTURE);
+        Core core;
+        core.SetBackend(&web);
+        Options options = TextureOptions();
+        options.strict = strict != 0;
+        options.start_timeout = 0;      // nothing else would end this session
+        core.Play("a.mp3", options, 0);
+        Step(core, 0);
+        web.status.time = 1;
+        web.status.duration = 1;
+        CHECK(Step(core, 0.1).empty());
+        web.status.is_ended = true;
+        std::vector<Event> events = Step(core, 0.2);
+        CHECK(events.size() == 1 && events[0].type == EVENT_ERROR && events[0].error == VIDEO_ERROR_SOURCE);
+        CHECK(!core.IsActive());
+        CHECK(web.closed == 1 && web.finished == 0);
+        CHECK(Step(core, 0.3).empty());
+    }
+}
+
+// After the end the session shows what it ended with, whatever the player does then
+static void TestFrozenAfterEnd()
+{
+    FakeBackend web(MODE_TEXTURE);
+    Core core;
+    core.SetBackend(&web);
+    core.Play("a.mp4", TextureOptions(), 0);
+    Step(core, 0);
+    web.status.has_frame = true;
+    web.status.width = 640;
+    web.status.time = 4;
+    web.status.duration = 4;
+    web.status.is_ended = true;
+    CHECK(Step(core, 0.1).size() == 2);
+    CHECK(web.finished == 1);
+
+    web.status = Playback();
+    CHECK(Step(core, 0.2).empty());
+    web.status.is_ended = true;
+    web.status.error = VIDEO_ERROR_NETWORK;
+    CHECK(Step(core, 0.3).empty());
+    State state;
+    CHECK(core.GetState(&state));
+    CHECK(state.is_ended && Near(state.time, 4) && Near(state.duration, 4) && state.width == 640);
+    CHECK(web.finished == 1);
+    core.Close();
+    CHECK(web.closed == 1);
+}
+
 static void TestWatch()
 {
     Watch watch;
@@ -671,6 +868,8 @@ static void TestPrefetchPlan()
     core.Prefetch(items, 30, true);
     CHECK(android.prefetched.size() == 2);
     CHECK(android.unmetered_only);
+    // The sizes in Lua are promises: the backend gets the budget to hold the real files to it
+    CHECK(Near(android.budget, 30));
     CHECK(core.IsCached("a"));
     CHECK(!core.IsCached("d"));
     CHECK(!core.IsCached(""));
@@ -740,6 +939,11 @@ int main()
     TestErrors();
     TestTimeout();
     TestStall();
+    TestStallFromStart();
+    TestStrictHeldAtEnd();
+    TestStrictEarlyEndOnce();
+    TestEndWithoutFrame();
+    TestFrozenAfterEnd();
     TestWatch();
     TestStrictSession();
     TestPrefetchPlan();

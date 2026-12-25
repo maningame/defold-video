@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.2.2 — 2026-12-25
+
+A view is counted only when it was one. The Lua API is the same.
+
+- HTML5: the first tap or key after `EVENT_ENDED` of a video that started muted played it again with sound; so did media
+  keys and the media controls of the browser. After the end nothing plays it again.
+- Android: the end without a rendered frame came as `EVENT_STARTED` 0x0 and `EVENT_ENDED`. Now it is `ERROR_DECODE`, a
+  sound file is `ERROR_SOURCE` before it plays, and a picture that stops while the sound goes on is `ERROR_DECODE`.
+- Android: after `sys.reboot` the end of the video of the old engine could count as a view of the first one in the new.
+- Android: back from the background the video continues from its exact position (Android 8.0 and newer), not from the
+  key frame before it, and starts only when the seek is done.
+- Android: the last frame of an ended video is there again after the background (Android 7.0 and newer); the screen could
+  stay black.
+- An end without a frame ends the session with `ERROR_SOURCE` on every platform instead of waiting for `start_timeout`
+  (for ever with 0).
+- `stall_timeout` does not count the time before the first frame any more. With `strict`, a video held at its end or
+  ahead of the clock ends with `ERROR_STALL`; it could be sent back for ever.
+- Android `prefetch`: an error page sent as 200 and a cut file are not kept as videos, and the ones that older versions
+  kept are replaced; the real files keep to `budget`; the network is checked before every file and during a download,
+  and the rest goes on when a good one is back; a download nobody wants any more stops; a running one is not started
+  over by the same call; 16 MiB of the device stay free.
+- Android: a prefetched file that does not play is deleted, and the url plays instead. `prefetch` does not delete the
+  file of the open video: back from the background it could not be opened.
+- HTML5: a failed prefetch is tried again by the next call; a late refusal of `play()` does not mute the next video; the
+  row order of WebGL is put back as it was.
+- Tests: the Android classes and the JNI backend on the host (`test/android.sh`), the same on a device or an emulator
+  (`test/device.sh`), presses of the browser test are held for frames.
+
 ## 1.2.1 — 2026-12-16
 
 - HTML5, `[video] web_audio = 1`: without `captureStream()` or Web Audio (Safari, every browser on iOS, Firefox) the

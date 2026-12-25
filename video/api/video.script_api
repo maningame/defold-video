@@ -62,7 +62,7 @@
     - name: options
       type: table
       optional: true
-      desc: "budget (bytes, default 32 MiB), unmetered_only (boolean, Android, default true)"
+      desc: "budget (bytes, default 32 MiB; Android holds the real files to it), unmetered_only (boolean, Android, default true)"
 
   - name: is_cached
     type: function

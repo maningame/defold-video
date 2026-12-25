@@ -1,23 +1,27 @@
 #!/usr/bin/env node
 // Web end-to-end: the example bundle in headless Chromium with real videos, run by test/e2e.sh after the build.
 //
-//   BUNDLE=<bundle dir> [CHROME=<chrome-headless-shell>] node test/web/e2e.js
+//   BUNDLE=<bundle dir> [CHROME=<chrome-headless-shell>] [PORT=8796] node test/web/e2e.js [scenario ...]
 //
-// Three origins: the page (also a 404, a url that never answers and a video that stops coming in the middle), a video
-// server with CORS and one without it.
+// Without names every scenario runs. Runs with different PORT (three ports from it) can go at the same time.
+//
+// Three origins: the page (also a 404, a url that never answers, a video that stops coming in the middle and a sound
+// without a picture), a video server with CORS (also a video that is broken for the first request) and one without it.
 // The browser runs with the autoplay policy of a real one: sound only after a gesture.
 
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const http = require('http')
+const { execFileSync } = require('child_process')
 const { chromium } = require('playwright-core')
 
 const BUNDLE = process.env.BUNDLE || '/var/tmp/video-test/web/defoldvideo'
 const SAMPLE = path.join(__dirname, '..', '..', 'res', 'web', 'media', 'sample.mp4')
-const PAGE_PORT = 8796
-const CORS_PORT = 8797
-const PLAIN_PORT = 8798
+const SOUND = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'video-e2e-')), 'sound.mp4')
+const PAGE_PORT = parseInt(process.env.PORT || '8796', 10)
+const CORS_PORT = PAGE_PORT + 1
+const PLAIN_PORT = PAGE_PORT + 2
 const DESIGN = { width: 960, height: 640 }
 const BUTTONS = { play: 120, strict: 300, close: 480, prefetch: 660, bad: 840 }
 const BUTTON_Y = 60
@@ -95,6 +99,7 @@ function servePage(root) {
 
       if (url === '/hang.mp4') return // never answers
       if (url === '/stall.mp4') return sendStart(req, res)
+      if (url === '/sound.mp4') return sendFile(req, res, SOUND, {})
 
       const file = path.join(root, url.replace(/^\/$/, '/index.html'))
       if (!file.startsWith(root) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
@@ -119,7 +124,12 @@ function serveVideo(port, cors) {
         return
       }
 
-      if (req.url.split('?')[0] !== '/sample.mp4') {
+      // Fails once, then the server is well again
+      const is_first = requests.filter((r) => r.url === req.url).length === 1
+
+      if (req.url === '/reset.mp4' && is_first) return req.socket.destroy()
+
+      if (!['/sample.mp4', '/reset.mp4'].includes(req.url.split('?')[0])) {
         res.writeHead(404, headers)
         res.end()
         return
@@ -182,15 +192,37 @@ class Game {
     )
   }
 
-  // The engine reads buttons once a frame: a press shorter than a frame is lost, so presses are held 80 ms
+  // Waits for frames of the page: the engine updates once in each
+  async frames(count) {
+    await this.page.evaluate(async (count) => {
+      for (let i = 0; i < count; i++) await new Promise((resolve) => requestAnimationFrame(resolve))
+    }, count)
+  }
+
+  // The engine reads buttons once a frame: a press shorter than a frame is lost. Presses are held for frames, not for
+  // milliseconds, so a busy machine does not lose them
+  async click(x, y) {
+    const p = await this.point(x, y)
+    await this.page.mouse.move(p.x, p.y)
+    await this.page.mouse.down()
+    await this.frames(3)
+    await this.page.mouse.up()
+    await this.frames(2)
+  }
+
   async press(name) {
-    const p = await this.point(BUTTONS[name], BUTTON_Y)
-    await this.page.mouse.click(p.x, p.y, { delay: 80 })
+    await this.click(BUTTONS[name], BUTTON_Y)
   }
 
   async clickEmpty() {
-    const p = await this.point(480, 300)
-    await this.page.mouse.click(p.x, p.y, { delay: 80 })
+    await this.click(480, 300)
+  }
+
+  async pressKey() {
+    await this.page.keyboard.down('a')
+    await this.frames(3)
+    await this.page.keyboard.up('a')
+    await this.frames(2)
   }
 
   // The middle of the video frame as PNG bytes
@@ -219,6 +251,7 @@ class Game {
         time: video.currentTime,
         rate: video.playbackRate,
         muted: video.muted,
+        paused: video.paused,
         connected: video.isConnected,
         crossOrigin: video.crossOrigin,
       }
@@ -416,6 +449,95 @@ async function visibility(browser) {
   await context.close()
 }
 
+// A video that ended muted stays on its last frame: the first gesture has no sound to turn on any more
+async function gestureAfterEnd(browser) {
+  console.log('== the first gesture comes after the end')
+
+  for (const mode of ['', '&strict=1']) {
+    for (const gesture of ['clickEmpty', 'pressKey']) {
+      const title = `${mode ? 'strict' : 'plain'}, ${gesture === 'pressKey' ? 'key' : 'mouse'}`
+      const { context, game } = await open(browser, `?no_capture=1&autoplay=1${mode}`)
+      await game.next(`${title}: plays muted`, /^muted true$/)
+      await game.next(`${title}: ended`, /^ended 4\.0$/, 12000)
+      await game.frames(3)
+      const last = await game.frame()
+      await game[gesture]()
+      await sleep(700)
+      const element = await game.element()
+      check(`${title}: nothing plays after the end`, element.paused, JSON.stringify(element))
+      check(`${title}: the last frame stays`, last.equals(await game.frame()))
+      check(`${title}: no events after the end`, (await game.after(0, /^(started|ended|error|muted)/)).length === 0)
+      await context.close()
+    }
+  }
+}
+
+// Media keys and the media controls of the browser play the element without asking the extension
+async function replayFromOutside(browser) {
+  console.log('== a play from outside after the end, the tab hidden and shown again')
+  const { context, game } = await open(browser)
+  await game.press('play')
+  await game.next('ended', /^ended 4\.0$/, 12000)
+  await game.frames(3)
+  const last = await game.frame()
+  await game.page.evaluate(() => { window.__videos[0].play().catch(() => {}) })
+  await sleep(700)
+  check('the last frame stays', last.equals(await game.frame()))
+  check('the element has nothing to play', (await game.element()).src === null && (await game.element()).time === 0)
+
+  await game.page.evaluate(() => {
+    window.__videos[0].pause()
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await sleep(300)
+  check('a tab shown again does not play it', (await game.element()).paused)
+
+  await game.press('close')
+  await game.next('closed', /^closed$/)
+  await game.press('play')
+  await game.next('a new session plays', /^started 640x360/)
+  await game.next('and ends', /^ended 4\.0$/, 12000)
+  await context.close()
+}
+
+async function soundOnly(browser) {
+  console.log('== a sound without a picture is not a view')
+  const { context, game } = await open(browser, `?video=http://127.0.0.1:${PAGE_PORT}/sound.mp4&timeout=0`)
+  await game.press('play')
+  await game.next('play', /^play /)
+  const lines = game.cursor
+  await game.next('its end is an error, not a view', /^error source 0$/)
+  check('it never started', !game.lines.slice(lines).some((line) => /^(started|ended)/.test(line.text)))
+  await context.close()
+}
+
+// The browser answers play() of the first video when the second one is already open
+async function latePromise(browser) {
+  console.log('== a late refusal of a closed session')
+  const { context, game } = await open(browser, '?no_capture=1')
+  await game.page.evaluate(() => {
+    const play = HTMLMediaElement.prototype.play
+    let count = 0
+    HTMLMediaElement.prototype.play = function () {
+      const promise = play.call(this)
+      if (count++ > 0) return promise
+      promise.catch(() => {})
+      return new Promise((resolve, reject) => {
+        window.__refuse = () => reject(new DOMException('late', 'NotAllowedError'))
+      })
+    }
+  })
+  await game.press('play')
+  await game.next('first started', /^started/)
+  await game.press('close')
+  await game.press('play')
+  await game.next('second started', /^started/)
+  await game.page.evaluate(() => window.__refuse())
+  await sleep(200)
+  check('the second video keeps its sound', !(await game.element()).muted)
+  await context.close()
+}
+
 async function strict(browser) {
   console.log('== honest view: the console cannot skip the video')
   let { context, game } = await open(browser, '?strict=1')
@@ -499,9 +621,48 @@ async function prefetch(browser) {
   check('the same url is not prefetched twice', (await game.page.evaluate(() =>
     document.querySelectorAll('link[rel=prefetch]').length)) === 1)
   await context.close()
+
+  const broken = `http://127.0.0.1:${CORS_PORT}/reset.mp4`
+  const retry = await open(browser, `?prefetch=${encodeURIComponent(broken)}`)
+  const hits = () => requests.filter((r) => r.url === '/reset.mp4').length
+  await retry.game.press('prefetch')
+  await retry.game.next('prefetch from a broken server', /^prefetch /)
+  await sleep(1000)
+  // The browser itself may ask twice after a reset
+  const failed = hits()
+  check('the server was asked', failed > 0)
+  await retry.game.press('prefetch')
+  await retry.game.next('prefetch after the failure', /^prefetch /)
+  await sleep(1000)
+  check('a failed prefetch is tried again by the next call', hits() > failed, `${hits()} requests, ${failed} before`)
+  await retry.context.close()
+}
+
+const SCENARIOS = {
+  plainPlay,
+  crossOrigin,
+  failures,
+  stall,
+  autoplay,
+  muted,
+  noCapture,
+  visibility,
+  gestureAfterEnd,
+  replayFromOutside,
+  soundOnly,
+  latePromise,
+  strict,
+  closing,
+  prefetch,
 }
 
 async function main() {
+  const only = process.argv.slice(2)
+  const unknown = only.filter((name) => !SCENARIOS[name])
+  if (unknown.length) throw new Error('no such scenario: ' + unknown.join(', '))
+
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=duration=1', '-c:a', 'aac', SOUND])
+
   const servers = [servePage(BUNDLE.replace(/\/$/, '')), serveVideo(CORS_PORT, true), serveVideo(PLAIN_PORT, false)]
   const browser = await chromium.launch({
     executablePath: findChrome(),
@@ -515,19 +676,10 @@ async function main() {
   })
 
   try {
-    await plainPlay(browser)
-    await crossOrigin(browser)
-    await failures(browser)
-    await stall(browser)
-    await autoplay(browser)
-    await muted(browser)
-    await noCapture(browser)
-    await visibility(browser)
-    await strict(browser)
-    await closing(browser)
-    await prefetch(browser)
+    for (const scenario of only.length ? only : Object.keys(SCENARIOS)) await SCENARIOS[scenario](browser)
   } finally {
     await browser.close()
+    fs.rmSync(path.dirname(SOUND), { recursive: true, force: true })
     servers.forEach((server) => server.close())
   }
 

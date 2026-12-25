@@ -37,7 +37,7 @@ The device picks the mode, not the game.
 Add to `game.project` → **Project → Dependencies**, then **Project → Fetch Libraries**:
 
 ```ini
-https://github.com/maningame/defold-video/archive/refs/tags/1.2.1.zip
+https://github.com/maningame/defold-video/archive/refs/tags/1.2.2.zip
 ```
 
 ## Quick start
@@ -82,6 +82,7 @@ WebGL does not get the frames.
 |---|---|---|
 | `stub` | 0 | `MODE_STUB` on Windows, macOS and Linux, to check the flow in the editor. Never on phones or the web |
 | `cors_bypass` | 0 | HTML5: `cors=1` in the query of every url, so a copy cached by the browser without CORS is not used |
+| `web_audio` | 0 | HTML5: no media controls of the browser; the sound goes through Web Audio, see "Good to know" |
 
 **Android** needs nothing: the manifest of the extension adds `ACCESS_NETWORK_STATE` for `prefetch`.
 
@@ -124,20 +125,26 @@ Editor hints: `video/api/video.script_api`. The whole contract: [SPEC.md](SPEC.m
 - **Browser media controls** can appear even for a detached video. Set `[video] web_audio = 1` to keep the element
   muted and play its audio via `captureStream()` and Web Audio. Without either API the element plays the sound itself.
 - **Android**: the layer is clear until the first frame, so your loading screen stays visible. It takes no touches,
-  they go to the game: keep a modal screen under it. A failed playback is
-  never reported as watched. Back from the background the video continues where it was. A 404 is `network` there.
+  they go to the game: keep a modal screen under it. A failed playback, a sound without a picture and an end without a
+  frame are never reported as watched. Back from the background the video continues where it was; before Android 8.0
+  the device may go back to the key frame before it. A 404 comes as `network`, `player` or `timeout` there.
+- **After the end** nothing plays the video again: a tap, a key, media keys. The next view is the next `play`.
 - **Prefetch**: HTML5 loads into the browser cache (not on Save-Data or 2G); Android keeps files in the cache folder,
-  only on Wi-Fi by default, and deletes the ones no longer in the list.
+  only on Wi-Fi by default, and deletes the ones no longer in the list. There it keeps only whole videos, holds the real
+  sizes to `budget`, waits when Wi-Fi goes away, and plays the url when the file does not play.
 - `resource.create_atlas` makes Defold 1.14.1 and 1.14.2 log `ERROR:RESOURCE: Empty resource path`; the atlas
   works.
 
 ## Tests
 
-`test/host.sh`: the core on the host, also under ASan and UBSan. `test/e2e.sh`: the same plus the example built by the
-build server — the web in headless Chromium with real videos from three origins (CORS, no CORS, 404, a hung server,
-autoplay without a gesture, the console seeking a strict video), Linux under Xvfb with the stub, a Windows build and
-an Android build. Needs java, node, `npm install`, ffmpeg and Xvfb. The Android layer is checked on a device by hand:
-the example plays a bundled sample.
+`test/host.sh`: the core on the host, also under ASan and UBSan. `test/android.sh`: the Java classes and the JNI backend
+of Android on a JVM with fakes for the classes of Android and a real HTTP server. `test/e2e.sh`: both of them plus the
+example built by the build server — the web in headless Chromium with real videos from three origins (CORS, no CORS,
+404, a hung server, autoplay without a gesture, a tap after the end, the console seeking a strict video), Linux under
+Xvfb with the stub, a Windows build and an Android build. Needs a JDK, clang, node, `npm install`, ffmpeg and Xvfb.
+
+`test/device.sh`: the Android side with the real `MediaPlayer` on a connected device or an emulator, in a small app
+without the engine. The example itself is checked on a device by hand: it plays a bundled sample.
 
 ## License
 

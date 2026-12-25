@@ -8,6 +8,7 @@
 package com.maningame.video;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.media.MediaPlayer;
@@ -17,11 +18,13 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.PixelCopy;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 
 import java.io.File;
 
@@ -41,7 +44,14 @@ public final class VideoOverlay
     private static final int MEDIA_ERROR_UNSUPPORTED = -1010;
     private static final int MEDIA_ERROR_TIMED_OUT = -110;
 
+    // Constants of newer API levels: MediaPlayer sends them by number
+    private static final int MEDIA_INFO_VIDEO_NOT_PLAYING = 805;
+
     private static final int POSITION_PERIOD_MS = 200;
+    private static final String CACHE_DIR = "defold-video";
+    // Back from the background after the end without a copy of the last frame: the frame this far from it. At the very
+    // end there is none, the sound is often a bit longer than the picture
+    private static final int LAST_FRAME_MS = 500;
 
     private static native void nativeStarted(int token, int width, int height, int duration_ms);
     private static native void nativePosition(int token, int position_ms);
@@ -59,7 +69,8 @@ public final class VideoOverlay
     {
         this.activity = activity;
         this.ui = new Handler(Looper.getMainLooper());
-        this.cache = new VideoCache(activity);
+        this.cache = new VideoCache(new File(activity.getCacheDir(), CACHE_DIR),
+                                    new VideoNetwork(activity.getApplicationContext()));
     }
 
     // ------------------------------------------------------------------------------------------------------------
@@ -67,14 +78,14 @@ public final class VideoOverlay
 
     public void open(final int token, final String url, final boolean muted)
     {
-        final String source = cache.sourceFor(url);
+        final String cached = cache.acquire(url);
 
         ui.post(new Runnable() {
             @Override
             public void run()
             {
                 closeSession();
-                session = new Session(token, source, muted);
+                session = new Session(token, url, cached, muted);
                 session.show();
             }
         });
@@ -96,9 +107,9 @@ public final class VideoOverlay
         return cache.isComplete(url);
     }
 
-    public void prefetch(String[] urls, boolean unmetered_only)
+    public void prefetch(String[] urls, double budget, boolean unmetered_only)
     {
-        cache.prefetch(urls, unmetered_only);
+        cache.prefetch(urls, budget, unmetered_only);
     }
 
     public void destroy()
@@ -132,17 +143,21 @@ public final class VideoOverlay
 
     private final class Session implements SurfaceHolder.Callback, MediaPlayer.OnPreparedListener,
         MediaPlayer.OnInfoListener, MediaPlayer.OnCompletionListener, MediaPlayer.OnErrorListener,
-        MediaPlayer.OnVideoSizeChangedListener, View.OnLayoutChangeListener
+        MediaPlayer.OnVideoSizeChangedListener, MediaPlayer.OnSeekCompleteListener, View.OnLayoutChangeListener
     {
         private final int token;
-        private final String source;
+        private final String url;
         private final boolean muted;
+        // The prefetched file while it is played, null when the url itself is
+        private String cached;
+        private final boolean is_pinned;
 
         private FrameLayout root;
         private SurfaceView surface;
         private MediaPlayer player;
         private boolean is_attached = false;
         private boolean is_prepared = false;
+        private boolean is_seeking = false;
         private boolean is_started = false;
         private boolean is_completed = false;
         private boolean is_failed = false;
@@ -151,15 +166,17 @@ public final class VideoOverlay
         private int resume_ms = 0;
         private int video_width = 0;
         private int video_height = 0;
+        // The last frame of the ended video lies under the surface: the surface comes back from the background empty
+        private boolean has_last_frame = false;
 
         private final Runnable tick = new Runnable() {
             @Override
             public void run()
             {
-                if (is_released)
+                if (is_released || is_completed || is_failed)
                     return;
 
-                if (player != null && is_prepared)
+                if (player != null && is_prepared && !is_seeking)
                 {
                     try
                     {
@@ -175,10 +192,12 @@ public final class VideoOverlay
             }
         };
 
-        Session(int token, String source, boolean muted)
+        Session(int token, String url, String cached, boolean muted)
         {
             this.token = token;
-            this.source = source;
+            this.url = url;
+            this.cached = cached;
+            this.is_pinned = cached != null;
             this.muted = muted;
         }
 
@@ -219,6 +238,8 @@ public final class VideoOverlay
             catch (RuntimeException e)
             {
                 Log.e(TAG, "the video window was not added", e);
+                // Another file would not help: the window is the problem
+                cached = null;
                 fail(ERROR_PLAYER, 0);
                 return;
             }
@@ -253,16 +274,104 @@ public final class VideoOverlay
 
                 is_attached = false;
             }
+
+            if (is_pinned)
+                cache.release(url);
         }
 
-        // An error ends the video: the engine closes the session and removes the window with close()
+        // An error ends the video: the engine closes the session and removes the window with close(). A video watched to
+        // the end stays watched
         private void fail(int kind, int code)
         {
-            if (is_failed || is_released)
+            if (is_failed || is_released || is_completed)
                 return;
+
+            if (cached != null)
+            {
+                // The file goes away, so the next prefetch downloads it again
+                Log.w(TAG, "the prefetched file does not play: " + cached);
+                cached = null;
+                cache.discard(url);
+
+                // Nobody saw it yet: once more from the url, within the same start timeout
+                if (!is_started)
+                {
+                    is_prepared = false;
+
+                    // Without a surface surfaceCreated does it
+                    if (surface.getHolder().getSurface().isValid())
+                        prepare(surface.getHolder());
+
+                    return;
+                }
+            }
 
             is_failed = true;
             nativeError(token, kind, code);
+        }
+
+        private boolean hasVideoTrack(MediaPlayer mp)
+        {
+            try
+            {
+                MediaPlayer.TrackInfo[] tracks = mp.getTrackInfo();
+
+                for (MediaPlayer.TrackInfo track : tracks)
+                {
+                    if (track.getTrackType() == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_VIDEO)
+                        return true;
+                }
+
+                return tracks.length == 0;
+            }
+            catch (RuntimeException e)
+            {
+                // The player does not tell: the first frame will
+                return true;
+            }
+        }
+
+        // The plain seekTo of Android 8.0 and newer goes to the key frame before the position. Older ones have only it,
+        // and where it goes is up to the device
+        private void seek(MediaPlayer mp, int position_ms)
+        {
+            is_seeking = true;
+
+            if (Build.VERSION.SDK_INT >= 26)
+                mp.seekTo(position_ms, MediaPlayer.SEEK_CLOSEST);
+            else
+                mp.seekTo(position_ms);
+        }
+
+        // The player shows a still frame of a seek only now and then, the copy is always there
+        private void keepLastFrame()
+        {
+            if (Build.VERSION.SDK_INT < 24 || surface.getWidth() <= 0 || surface.getHeight() <= 0 ||
+                !surface.getHolder().getSurface().isValid())
+                return;
+
+            try
+            {
+                final Bitmap frame = Bitmap.createBitmap(surface.getWidth(), surface.getHeight(), Bitmap.Config.ARGB_8888);
+
+                PixelCopy.request(surface, frame, new PixelCopy.OnPixelCopyFinishedListener() {
+                    @Override
+                    public void onPixelCopyFinished(int result)
+                    {
+                        if (is_released || result != PixelCopy.SUCCESS)
+                            return;
+
+                        ImageView view = new ImageView(activity);
+                        view.setImageBitmap(frame);
+                        root.addView(view, new FrameLayout.LayoutParams(frame.getWidth(), frame.getHeight(), Gravity.CENTER));
+                        has_last_frame = true;
+                    }
+                }, ui);
+            }
+            catch (RuntimeException | OutOfMemoryError e)
+            {
+                Log.w(TAG, "the last frame was not copied", e);
+            }
         }
 
         // Fit inside the window by the aspect of the video
@@ -301,6 +410,7 @@ public final class VideoOverlay
                 player.setOnCompletionListener(this);
                 player.setOnErrorListener(this);
                 player.setOnVideoSizeChangedListener(this);
+                player.setOnSeekCompleteListener(this);
             }
             else
             {
@@ -308,16 +418,19 @@ public final class VideoOverlay
             }
 
             is_prepared = false;
+            is_seeking = false;
 
             try
             {
                 player.setDisplay(holder);
                 player.setScreenOnWhilePlaying(true);
 
-                if (source.startsWith("/"))
-                    player.setDataSource(source);
+                if (cached != null)
+                    player.setDataSource(cached);
+                else if (url.startsWith("/"))
+                    player.setDataSource(url);
                 else
-                    player.setDataSource(activity, Uri.parse(source));
+                    player.setDataSource(activity, Uri.parse(url));
 
                 float volume = muted ? 0.0f : 1.0f;
                 player.setVolume(volume, volume);
@@ -326,7 +439,7 @@ public final class VideoOverlay
             catch (Exception e)
             {
                 // Missing file, a url the player does not take: MediaPlayer itself would never report anything
-                Log.e(TAG, "the video source was not accepted: " + source, e);
+                Log.e(TAG, "the video source was not accepted: " + (cached != null ? cached : url), e);
                 fail(ERROR_SOURCE, 0);
             }
         }
@@ -334,7 +447,7 @@ public final class VideoOverlay
         @Override
         public void surfaceCreated(SurfaceHolder holder)
         {
-            if (is_released || is_failed)
+            if (is_released || is_failed || has_last_frame)
                 return;
 
             prepare(holder);
@@ -352,7 +465,8 @@ public final class VideoOverlay
             if (player == null || is_released)
                 return;
 
-            if (is_prepared)
+            // A seek on its way to the last position keeps it
+            if (is_prepared && is_started && !is_seeking && !is_completed)
             {
                 try
                 {
@@ -366,29 +480,77 @@ public final class VideoOverlay
 
             player.reset();
             is_prepared = false;
+            is_seeking = false;
         }
 
         @Override
         public void onPrepared(MediaPlayer mp)
         {
-            if (is_released || mp != player)
+            if (is_released || is_failed || mp != player)
                 return;
 
             is_prepared = true;
 
-            if (resume_ms > 0)
-                mp.seekTo(resume_ms);
+            // A sound file would play to its end under the loading screen of the game
+            if (!hasVideoTrack(mp))
+            {
+                fail(ERROR_SOURCE, 0);
+                return;
+            }
 
-            // After the end the window keeps the last frame: back from the background it shows it again, still
-            if (!is_completed)
+            try
+            {
+                // After the end the window keeps the last frame: back from the background it shows it again, still
+                if (is_completed)
+                    seek(mp, Math.max(0, mp.getDuration() - LAST_FRAME_MS));
+                else if (resume_ms > 0)
+                    seek(mp, resume_ms);
+                else
+                    mp.start();
+            }
+            catch (IllegalStateException e)
+            {
+                Log.e(TAG, "the video did not start", e);
+                fail(ERROR_PLAYER, 0);
+            }
+        }
+
+        // Started earlier, the player would show frames from before the position
+        @Override
+        public void onSeekComplete(MediaPlayer mp)
+        {
+            if (is_released || is_failed || mp != player || !is_prepared || !is_seeking)
+                return;
+
+            is_seeking = false;
+
+            if (is_completed)
+                return;
+
+            try
+            {
                 mp.start();
+            }
+            catch (IllegalStateException e)
+            {
+                Log.e(TAG, "the video did not continue", e);
+                fail(ERROR_PLAYER, 0);
+            }
         }
 
         @Override
         public boolean onInfo(MediaPlayer mp, int what, int extra)
         {
-            if (is_released || mp != player)
+            if (is_released || is_failed || mp != player || !is_prepared)
                 return false;
+
+            // The decoder of the picture gave up, the sound goes on to the end: nobody watches that
+            if (what == MEDIA_INFO_VIDEO_NOT_PLAYING)
+            {
+                Log.e(TAG, "MediaPlayer plays the sound without the picture");
+                fail(ERROR_DECODE, what);
+                return false;
+            }
 
             if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START && !is_started)
             {
@@ -403,8 +565,16 @@ public final class VideoOverlay
         @Override
         public void onCompletion(MediaPlayer mp)
         {
-            if (is_released || is_failed || mp != player || is_completed)
+            if (is_released || is_failed || mp != player || !is_prepared || is_completed)
                 return;
+
+            // MediaPlayer reports the first frame before the end, however short the video is: without it there was none
+            if (!is_started)
+            {
+                Log.e(TAG, "the video ended without a frame");
+                fail(ERROR_DECODE, 0);
+                return;
+            }
 
             is_completed = true;
 
@@ -418,6 +588,7 @@ public final class VideoOverlay
             }
 
             nativeEnded(token);
+            keepLastFrame();
         }
 
         // true keeps MediaPlayer from reporting the failed video as completed, which would look like a watched one
@@ -428,6 +599,11 @@ public final class VideoOverlay
                 return true;
 
             Log.e(TAG, "MediaPlayer error what=" + what + " extra=" + extra);
+
+            // The media service of the device went down: the file is not to blame, and this player is of no use
+            if (what == MediaPlayer.MEDIA_ERROR_SERVER_DIED)
+                cached = null;
+
             fail(errorKind(what, extra), extra != 0 ? extra : what);
             return true;
         }
@@ -435,7 +611,7 @@ public final class VideoOverlay
         @Override
         public void onVideoSizeChanged(MediaPlayer mp, int width, int height)
         {
-            if (width <= 0 || height <= 0)
+            if (is_released || mp != player || width <= 0 || height <= 0)
                 return;
 
             video_width = width;

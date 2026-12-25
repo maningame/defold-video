@@ -10,6 +10,7 @@ extern "C" {
 void DefoldVideo_Init(int cors_bypass, int web_audio);
 int DefoldVideo_Open(const char* url, int muted);
 void DefoldVideo_Close();
+void DefoldVideo_Finish(uint32_t gl_name);
 void DefoldVideo_Seek(double time);
 void DefoldVideo_Poll(double* out);
 int DefoldVideo_Upload(uint32_t gl_name);
@@ -145,8 +146,20 @@ public:
             DefoldVideo_Seek(time);
     }
 
-    void Prefetch(const std::vector<std::string>& urls, bool unmetered_only)
+    // Media keys and the media controls of the browser can play an ended element again, from the start and with sound.
+    // The texture keeps the last frame, so the element is let go
+    void Finish()
     {
+        uint32_t gl_name = 0;
+
+        if (m_Open && GetGLName(m_Options.texture, &gl_name))
+            DefoldVideo_Finish(gl_name);
+    }
+
+    // The browser cache has limits of its own, the budget only picked the urls
+    void Prefetch(const std::vector<std::string>& urls, double budget, bool unmetered_only)
+    {
+        (void)budget;
         (void)unmetered_only;
 
         for (size_t i = 0; i < urls.size(); ++i)

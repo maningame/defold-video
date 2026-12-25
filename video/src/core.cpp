@@ -155,9 +155,10 @@ void StubBackend::Seek(double time)
     (void)time;
 }
 
-void StubBackend::Prefetch(const std::vector<std::string>& urls, bool unmetered_only)
+void StubBackend::Prefetch(const std::vector<std::string>& urls, double budget, bool unmetered_only)
 {
     (void)urls;
+    (void)budget;
     (void)unmetered_only;
 }
 
@@ -259,6 +260,12 @@ void Core::Push(std::vector<Event>* events, EventType type, Error error, int cod
     events->push_back(event);
 }
 
+void Core::Fail(std::vector<Event>* events, Error error, int code)
+{
+    Push(events, EVENT_ERROR, error, code);
+    Finish();
+}
+
 void Core::Update(double now, std::vector<Event>* events)
 {
     if (!m_Active)
@@ -279,14 +286,17 @@ void Core::Update(double now, std::vector<Event>* events)
     Playback status;
     status.is_muted = m_Status.is_muted;
     m_Backend->Poll(now, &status);
+
+    // After the end the view is already counted: whatever the player does then (a failure back from the background) does
+    // not take it back, the session keeps what it ended with and waits for close
+    if (m_Ended)
+        return;
+
     m_Status = status;
 
-    // After the end the view is already counted: a failure of the player then (back from the background) does not
-    // take it back, the session waits for close
-    if (status.error != VIDEO_ERROR_NONE && !m_Ended)
+    if (status.error != VIDEO_ERROR_NONE)
     {
-        Push(events, EVENT_ERROR, status.error, status.code);
-        Finish();
+        Fail(events, status.error, status.code);
         return;
     }
 
@@ -294,66 +304,62 @@ void Core::Update(double now, std::vector<Event>* events)
     {
         if (!status.has_frame)
         {
+            // Played to the end with nothing to see: a sound file, a video track the device cannot decode
+            if (status.is_ended)
+            {
+                Fail(events, VIDEO_ERROR_SOURCE, 0);
+                return;
+            }
+
             m_Waited += step;
 
             if (m_Options.start_timeout > 0 && m_Waited >= m_Options.start_timeout)
-            {
-                Push(events, EVENT_ERROR, VIDEO_ERROR_TIMEOUT, 0);
-                Finish();
-            }
+                Fail(events, VIDEO_ERROR_TIMEOUT, 0);
 
             return;
         }
 
         m_Started = true;
         m_Played = status.time;
-        m_Stalled = 0;
+        // The time before the first frame is not a stall
+        step = 0;
         Push(events, EVENT_STARTED, VIDEO_ERROR_NONE, 0);
     }
 
-    if (m_Ended)
-        return;
+    double seek_to = 0;
+    WatchAction action = status.is_ended ? WATCH_ENDED : WATCH_NONE;
 
-    // The video stands still after its first frame: the network went away and the player reports nothing. A seek
-    // back of the honest view is a move too
-    if (status.time != m_Played)
+    if (m_Options.strict && m_Backend->CanSeek())
+        action = WatchStep(&m_Watch, now, status.time, status.duration, status.is_ended, &seek_to);
+
+    if (action == WATCH_ENDED)
+    {
+        m_Ended = true;
+        m_Backend->Finish();
+        Push(events, EVENT_ENDED, VIDEO_ERROR_NONE, 0);
+        return;
+    }
+
+    // The video stands still after its first frame: the network went away and the player reports nothing. A jump that
+    // the honest view sends back is not a move, nor is the way back: a video held at its end would never stall
+    if (action == WATCH_NONE && status.time != m_Played)
     {
         m_Played = status.time;
         m_Stalled = 0;
     }
-    else if (!status.is_ended)
+    else
     {
         m_Stalled += step;
 
         if (m_Options.stall_timeout > 0 && m_Stalled >= m_Options.stall_timeout)
         {
-            Push(events, EVENT_ERROR, VIDEO_ERROR_STALL, 0);
-            Finish();
+            Fail(events, VIDEO_ERROR_STALL, 0);
             return;
         }
     }
 
-    if (m_Options.strict && m_Backend->CanSeek())
-    {
-        double seek_to = 0;
-        WatchAction action = WatchStep(&m_Watch, now, status.time, status.duration, status.is_ended, &seek_to);
-
-        if (action == WATCH_SEEK)
-        {
-            m_Backend->Seek(seek_to);
-            return;
-        }
-
-        if (action != WATCH_ENDED)
-            return;
-    }
-    else if (!status.is_ended)
-    {
-        return;
-    }
-
-    m_Ended = true;
-    Push(events, EVENT_ENDED, VIDEO_ERROR_NONE, 0);
+    if (action == WATCH_SEEK)
+        m_Backend->Seek(seek_to);
 }
 
 bool Core::GetState(State* out) const
@@ -377,7 +383,7 @@ void Core::Prefetch(const std::vector<PrefetchItem>& items, double budget, bool 
     if (!m_Backend)
         return;
 
-    m_Backend->Prefetch(PlanPrefetch(items, budget), unmetered_only);
+    m_Backend->Prefetch(PlanPrefetch(items, budget), budget, unmetered_only);
 }
 
 bool Core::IsCached(const std::string& url)
