@@ -37,7 +37,7 @@
 В `game.project` → **Project → Dependencies**, потом **Project → Fetch Libraries**:
 
 ```ini
-https://github.com/maningame/defold-video/archive/refs/tags/1.2.2.zip
+https://github.com/maningame/defold-video/archive/refs/tags/1.2.3.zip
 ```
 
 ## Быстрый старт

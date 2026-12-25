@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.3 — 2026-12-25
+
+The manifest of the extension now names the SDK versions of the game. Without them Android added `READ_PHONE_STATE`,
+`READ_EXTERNAL_STORAGE` and `WRITE_EXTERNAL_STORAGE` to every game with the extension; it needs none of them. A game that
+removed them in its own manifest can drop that.
+
 ## 1.2.2 — 2026-12-25
 
 A view is counted only when it was one. The Lua API is the same.
